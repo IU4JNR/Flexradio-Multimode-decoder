@@ -21,7 +21,7 @@ echo.
 echo === PyInstaller ===
 if exist build rmdir /s /q build
 if exist dist\FlexCWSkimmer rmdir /s /q dist\FlexCWSkimmer
-pyinstaller --noconfirm --windowed --name FlexCWSkimmer --collect-submodules flexcw FlexCWSkimmer.py || exit /b 1
+pyinstaller --noconfirm --windowed --name FlexCWSkimmer --icon assets\icon.ico --collect-submodules flexcw FlexCWSkimmer.py || exit /b 1
 
 echo.
 echo === Inno Setup ===

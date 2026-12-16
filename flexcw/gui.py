@@ -760,6 +760,12 @@ class App(tk.Tk):
         self.geometry("1280x900")
         self.minsize(1000, 700)
         apply_theme(self)
+        try:
+            from .icon_data import ICON_PNG_B64
+            self._icon = tk.PhotoImage(data=ICON_PNG_B64)
+            self.iconphoto(True, self._icon)
+        except Exception:
+            pass
         self.cfg = Config.load()
         import re
         if re.fullmatch(r"\d+x\d+[+-]\d+[+-]\d+", self.cfg.win_geometry or ""):

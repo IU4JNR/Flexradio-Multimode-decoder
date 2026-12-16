@@ -13,6 +13,9 @@ Paese, SNR, velocita'). Usa l'API SmartSDR (porta TCP 4992) e lo stream DAX IQ.
    "flusso IQ ... pacchetti" e compaiono i canali, e' tutto a posto.
 4. Consenti l'app nel firewall di Windows (rete privata): serve per ricevere i pacchetti UDP.
 5. Imposta il tuo nominativo in Impostazioni -> Generale.
+6. Il cambio banda si puo' fare dai pulsanti 160m...10m del programma oppure dalla radio /
+   da AetherSDR: il programma controlla lo stato del panadapter ogni 2 secondi e segue il
+   nuovo centro (nel Log compare "Panadapter ... centro X MHz"). Non serve riconnettersi.
 
 2. LO SCHERMO
 -------------
@@ -128,5 +131,9 @@ locale (porta 7300) a cui si possono collegare logger come N1MM, Log4OM, ecc.
 - Pochi spot: abbassa la qualita' minima, usa la modalita' Bandplan.
 - Sintonia che non funziona: il doppio clic agisce sullo slice attivo, che deve esistere.
 - I file di configurazione sono in %APPDATA%\FlexCWSkimmer.
+
+Novita' 1.2.0 in breve: qualita' e filtro rumore (Q%), finestre regolabili, finestre di
+decodifica flottanti (tasto destro), zoom del panadapter, AFC, verifica dei call simili,
+database master, durata massima spot, tasto Cancella, anti-duplicati a 200 Hz, nuova icona.
 
 73 de IU4JNR

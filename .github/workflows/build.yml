@@ -32,7 +32,7 @@ jobs:
         run: python tests/test_dsp.py
 
       - name: Build app with PyInstaller
-        run: pyinstaller --noconfirm --windowed --name FlexCWSkimmer --collect-submodules flexcw FlexCWSkimmer.py
+        run: pyinstaller --noconfirm --windowed --name FlexCWSkimmer --icon assets/icon.ico --collect-submodules flexcw FlexCWSkimmer.py
 
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
