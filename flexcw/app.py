@@ -12,8 +12,9 @@ BANDS = {b: None for b in BAND_ORDER}      # elenco bande per la GUI
 
 
 class Controller:
-    def __init__(self, cfg, log, on_spot, dxcc=None, worked=None):
+    def __init__(self, cfg, log, on_spot, dxcc=None, worked=None, master=None, on_remove=None):
         self.cfg, self.log, self.on_spot = cfg, log, on_spot
+        self.on_remove = on_remove
         self.dxcc = dxcc if dxcc is not None else Dxcc()
         self.worked = worked if worked is not None else WorkedDB(path=None)
         self.range_note = ""
@@ -21,7 +22,7 @@ class Controller:
         self.radio = self.rx = self.engine = self.cluster = None
         self.pan_id = None
         self.stream_id = None
-        self.spots = SpotManager(cfg, self._spot, self.dxcc, self.worked, self._touch)
+        self.spots = SpotManager(cfg, self._spot, self.dxcc, self.worked, self._touch, master, self._unspot)
         self.n_spots = 0
         self.warmup = 3.0
 
@@ -299,6 +300,18 @@ class Controller:
             except Exception as e:
                 self.log(f"Cancellazione spot sulla radio fallita: {e}")
 
+    def _unspot(self, sp, winner):
+        """Un call simile e piu' ripetuto ha vinto: ritira lo spot da elenco, cluster e radio."""
+        self.log(f"Verifica call: {sp['call']} scartato, consolidato {winner}")
+        if self.on_remove:
+            self.on_remove(sp)
+        ev = sp.get("_ev")
+        if ev and self.connected and ev[0].is_set() and ev[1] == 0 and str(ev[2]).strip().isdigit():
+            try:
+                self.radio.send(f"spot remove {int(str(ev[2]).strip())}")
+            except Exception:
+                pass
+
     def _touch(self, sp):
         """Nominativo gia' spottato ricevuto di nuovo: rinnova lo spot sulla radio (al massimo ogni 60 s)."""
         now = sp["heard"]
@@ -311,7 +324,7 @@ class Controller:
             f = lambda s: s.replace(" ", "\x7f")
             life = self.cfg.spot_max_age * 60 if self.cfg.spot_max_age > 0 else self.cfg.spot_lifetime
             try:
-                self.radio.send(
+                sp["_ev"] = self.radio.send(
                     f"spot add rx_freq={sp['freq_khz']/1000:.6f} callsign={sp['call']} mode=CW "
                     f"source=FlexCWSkimmer spotter_callsign={f(self.cfg.my_call)} "
                     f"comment={f('%d dB %d WPM' % (sp['snr'], sp['wpm']))} "

@@ -20,6 +20,8 @@ rileva tutti i segnali CW nella banda coperta (fino a 192 kHz), li decodifica in
 - **Anti-duplicati**: un nominativo non si ripete se non si sposta di almeno 200 Hz (impostabile).
 - **Durata massima spot** (predefinita 30 min, 0 = illimitata): conta dall'ultima decodifica del nominativo; lo spot sulla radio viene rinnovato.
 - **Finestre di decodifica flottanti** (tasto destro su un segnale): testo bianco su nero, chiamante in rosso, corrispondente in verde.
+- **Verifica dei call**: tra call simili sulla stessa frequenza vince il più ripetuto (l'altro viene cancellato); database **master** (DTA/SCP) per verificare/correggere.
+- **Zoom del panadapter** (rotella, trascinamento, pulsanti) e **AFC** sui canali.
 - **Manuale**: pulsante *Aiuto* nell'app, `MANUALE.txt` installato con il programma (sorgente: `docs/MANUALE.txt`).
 
 ## Novità 1.1.0

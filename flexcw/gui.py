@@ -1,5 +1,6 @@
 """Interfaccia Tk: tema scuro, spettro + waterfall, spot DX con filtri, sintonia con doppio clic."""
 import queue
+from collections import deque
 import re
 import threading
 import time
@@ -15,6 +16,7 @@ from .config import Config
 from .dxcc import Dxcc
 from .flexapi import discover
 from .spots import CALL_RE
+from .master import MasterDB
 from .logbook import WorkedDB, export_csv, export_adif, NEW_DXCC, NEW_BAND, WORKED, STATUS_LABEL
 
 REFRESH_MS = 200
@@ -139,6 +141,17 @@ class SpectrumView(ttk.Frame):
             cv.bind("<Double-Button-1>", self._dbl)
             cv.bind("<Motion>", self._motion)
             cv.bind("<Button-3>", self._ctx)
+            cv.bind("<MouseWheel>", self._wheel)
+            cv.bind("<Button-4>", self._wheel)
+            cv.bind("<Button-5>", self._wheel)
+            cv.bind("<ButtonPress-1>", self._press)
+            cv.bind("<B1-Motion>", self._drag)
+        self.zoom = None             # (lo, hi) Hz della finestra ingrandita; None = tutta
+        self.full = (0.0, 1.0)
+        self.hist = deque(maxlen=400)
+        self.hist_key = None
+        self.need_replay = False
+        self._drag0 = None
         self.lo_db, self.hi_db = -110.0, -70.0
         self.key = None
         self.win = (0.0, 1.0)
@@ -175,6 +188,43 @@ class SpectrumView(ttk.Frame):
     def _motion(self, ev):
         if self.key:
             self.on_motion(self._freq_at(ev.x) / 1000.0)
+
+    MIN_SPAN = 1000.0
+
+    def zoom_by(self, k, anchor=None):
+        """k < 1 ingrandisce, k > 1 riduce; anchor = frequenza (Hz) che resta ferma."""
+        lo, hi = self.win
+        flo, fhi = self.full
+        if anchor is None:
+            anchor = 0.5 * (lo + hi)
+        span = (hi - lo) * k
+        if span >= (fhi - flo) * 0.999:
+            self.zoom = None
+            return
+        span = max(span, self.MIN_SPAN)
+        r = (anchor - lo) / max(hi - lo, 1.0)
+        nlo = anchor - r * span
+        self.zoom = (nlo, nlo + span)
+
+    def reset_zoom(self):
+        self.zoom = None
+
+    def _wheel(self, ev):
+        if not self.key:
+            return
+        up = getattr(ev, "num", 0) == 4 or getattr(ev, "delta", 0) > 0
+        self.zoom_by(0.75 if up else 1.0 / 0.75, self._freq_at(ev.x))
+
+    def _press(self, ev):
+        self._drag0 = (ev.x, self.win) if self.key else None
+
+    def _drag(self, ev):
+        """Trascinando col tasto sinistro si sposta la finestra ingrandita."""
+        if not self.zoom or not self._drag0:
+            return
+        x0, (lo0, hi0) = self._drag0
+        d = (x0 - ev.x) / max(self.W, 1) * (hi0 - lo0)
+        self.zoom = (lo0 + d, hi0 + d)
 
     on_context = None
 
@@ -229,11 +279,23 @@ class SpectrumView(ttk.Frame):
     def update(self, snap, rows):
         W = max(self.pw.winfo_width(), 300)
         lo, hi = self._window(snap)
+        if abs(lo - self.full[0]) > 1000 or abs(hi - self.full[1]) > 1000:
+            self.zoom = None                          # cambio banda/finestra: torna alla vista intera
+        self.full = (lo, hi)
+        if self.zoom:
+            span = min(self.zoom[1] - self.zoom[0], hi - lo)
+            zlo = max(lo, min(self.zoom[0], hi - span))
+            self.zoom = (zlo, zlo + span)
+            lo, hi = self.zoom
+        if self.hist_key != (snap["center"], snap["N"]):
+            self.hist.clear()
+            self.hist_key = (snap["center"], snap["N"])
         key = (round(lo), round(hi), W, self.SPEC_H, self.WF_H, snap["N"], round(snap["center"]),
                tuple(snap["ranges"] or ()))
         if key != self.key:
             self._reset(snap, lo, hi, W)
             self.key = key
+            self.need_replay = True
         spec_cols = self._cols(snap["spec"])
         ok = self.ok_cols
         ref = spec_cols[ok] if ok.any() else spec_cols
@@ -243,7 +305,19 @@ class SpectrumView(ttk.Frame):
         self.hi_db += 0.15 * (hi_t - self.hi_db)
         span = max(self.hi_db - self.lo_db, 10.0)
 
+        if self.need_replay:                      # dopo uno zoom ridisegna la cronologia del waterfall
+            self.need_replay = False
+            old, rows_new = list(self.hist)[-self.WF_H:], rows
+            for r in old:
+                ix = np.clip((self._cols(r) - self.lo_db) / span, 0.0, 1.0)
+                self.img[1:] = self.img[:-1]
+                self.img[0] = LUT[(ix * 255).astype(np.uint8)]
+            if old:
+                rows = list(rows) + [None]       # forza il ridisegno anche senza nuove righe
+        self.hist.extend(r for r in rows if r is not None)
         for r in rows[-self.WF_H:]:
+            if r is None:
+                continue
             col = self._cols(r)
             ix = np.clip((col - self.lo_db) / span, 0.0, 1.0)
             line = LUT[(ix * 255).astype(np.uint8)]
@@ -308,6 +382,10 @@ class SpectrumView(ttk.Frame):
             cv.create_text(x + 2, 4 + (i % 3) * 8, text=label, fill=col, font=FONT_S, anchor="nw")
             self.wf.delete(f"m{c['id']}")
             self.wf.create_line(x, 0, x, 8, fill=col, tags=f"m{c['id']}")
+        if self.zoom:
+            fl, fh = self.full
+            cv.create_text(W - 6, 6, text=f"Zoom ×{(fh - fl) / (hi - lo):.1f}", fill=WARN,
+                           font=FONT_S, anchor="ne")
         if snap["ranges"] is not None and not snap["ranges"]:
             cv.create_text(W / 2, H / 2, text="Fuori bandplan: nessuna decodifica", fill=WARN,
                            font=("Segoe UI", 12))
@@ -581,6 +659,14 @@ class SettingsDialog(tk.Toplevel):
         ttk.Button(f, text="Importa log ADIF…", command=self.app.import_adif).grid(row=2, column=0, sticky="w", pady=3)
         ttk.Button(f, text="Azzera Paesi lavorati", command=self.app.clear_worked).grid(
             row=2, column=1, sticky="w", padx=8)
+        ttk.Button(f, text="Scarica master (DTA/SCP)", command=self.app.download_master).grid(
+            row=4, column=0, sticky="w", pady=(14, 3))
+        ttk.Button(f, text="Carica master da file…", command=self.app.load_master_file).grid(
+            row=4, column=1, sticky="w", padx=8, pady=(14, 3))
+        self._check(f, 5, "Verifica i call con il master (preferisce i call noti)", "use_master")
+        self._check(f, 6, "Spotta solo call presenti nel master", "master_only")
+        self._check(f, 7, "Correggi con il master i call a distanza 1", "master_correct")
+        self._check(f, 8, "Tra call simili sulla stessa frequenza tieni il piu' ripetuto", "verify_similar")
         ttk.Label(f, text="Con il log importato gli spot sono colorati: nuovo Paese, nuova banda, lavorato.\n"
                           "Senza log non si puo' sapere cosa e' nuovo e la colonna Stato resta vuota.",
                   style="Muted.TLabel", justify="left").grid(row=3, column=0, columnspan=2, sticky="w", pady=(12, 0))
@@ -589,6 +675,7 @@ class SettingsDialog(tk.Toplevel):
     def refresh_dxcc_info(self):
         d, w = self.app.dxcc, self.app.worked
         self.dx_info.set(f"Paesi: {d.source} ({d.count} entita')\n"
+                         f"Master: {self.app.master_db.source} ({self.app.master_db.count} nominativi)\n"
                          f"Log importato: {w.qsos} QSO, {len(w.entities)} Paesi, {len(w.slots)} Paesi/banda")
 
     # ---------------------------------------------------------------- salva
@@ -681,8 +768,11 @@ class App(tk.Tk):
         self.dxcc.auto_load(self.cfg.cty_path)
         self.worked = WorkedDB()
         self.q = queue.Queue()
+        self.master_db = MasterDB()
+        self.master_db.auto_load(self.cfg.master_path)
         self.ctl = Controller(self.cfg, lambda m: self.q.put(("log", m)),
-                              lambda s: self.q.put(("spot", s)), self.dxcc, self.worked)
+                              lambda s: self.q.put(("spot", s)), self.dxcc, self.worked, self.master_db,
+                              lambda s: self.q.put(("unspot", s)))
         self.spots_all = []
         self._snap = None
         self.decoders = []
@@ -742,7 +832,12 @@ class App(tk.Tk):
         self.v_out = tk.BooleanVar(value=self.cfg.show_bottom)
         for txt, var in (("Output", self.v_out), ("Waterfall", self.v_wf), ("Panadapter", self.v_spec)):
             ttk.Checkbutton(bar, text=txt, variable=var, command=self._apply_layout).pack(side="right", padx=4)
-        ttk.Label(bar, text="Finestre:", style="Muted.TLabel").pack(side="right", padx=(10, 0))
+        self.v_afc = tk.BooleanVar(value=self.cfg.afc)
+        ttk.Checkbutton(bar, text="AFC", variable=self.v_afc,
+                        command=lambda: setattr(self.cfg, "afc", bool(self.v_afc.get()))).pack(side="right", padx=8)
+        for txt, fn in (("1:1", lambda: self.view.reset_zoom()), ("−", lambda: self.view.zoom_by(1 / 0.6)),
+                        ("+", lambda: self.view.zoom_by(0.6))):
+            ttk.Button(bar, text=txt, width=3, command=fn).pack(side="right", padx=2)
 
         self.main_pw = tk.PanedWindow(self, orient="vertical", sashwidth=6, sashrelief="flat",
                                       bg="#2a3340", borderwidth=0)
@@ -1174,6 +1269,26 @@ class App(tk.Tk):
             self.q.put(("cty", p))
         threading.Thread(target=work, daemon=True).start()
 
+    def download_master(self):
+        self._log("Scarico il database master…")
+
+        def work():
+            self.q.put(("master", MasterDB.download()))
+        threading.Thread(target=work, daemon=True).start()
+
+    def load_master_file(self):
+        path = filedialog.askopenfilename(title="MASTER.DTA / MASTER.SCP",
+                                          filetypes=[("Master", "*.dta *.scp *.txt"), ("Tutti", "*.*")])
+        if path:
+            try:
+                n = self.master_db.load_file(path)
+                self.cfg.master_path = path
+                self.cfg.save()
+                self._log(f"Master caricato: {n} nominativi")
+            except Exception as e:
+                messagebox.showerror(APP_NAME, f"File non valido: {e}")
+            self._cty_refresh()
+
     def load_cty_file(self):
         path = filedialog.askopenfilename(title="cty.dat", filetypes=[("cty.dat", "*.dat"), ("Tutti", "*.*")])
         if path:
@@ -1226,6 +1341,22 @@ class App(tk.Tk):
                     self._log(val)
                 elif kind == "spot":
                     self._add_spot(val)
+                elif kind == "unspot":
+                    n = len(self.spots_all)
+                    self.spots_all[:] = [s for s in self.spots_all if s is not val]
+                    if len(self.spots_all) != n:
+                        self._refresh_spots()
+                elif kind == "master":
+                    if val:
+                        try:
+                            n = self.master_db.load_file(val)
+                            self.cfg.master_path = val
+                            self._log(f"Master caricato: {n} nominativi")
+                        except Exception as e:
+                            self._log(f"Master non leggibile: {e}")
+                    else:
+                        self._log("Download del master non riuscito: usa 'Carica master da file…'")
+                    self._cty_refresh()
                 elif kind == "radios":
                     items = [f"{r.get('ip', '?')}  {r.get('model', '')} {r.get('nickname', '')}".strip()
                              for r in val]

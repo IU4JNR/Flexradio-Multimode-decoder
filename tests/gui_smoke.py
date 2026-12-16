@@ -92,6 +92,24 @@ app._expire_spots()
 assert len(app.spots_all) == n0 - 1, "max spot life non applicato"
 assert not any(s["call"] == "JA9OUT" for s in app.spots_all), "spot fuori bandplan!"
 print("spot:", [(s["call"], s["freq_khz"], s["entity"], s["status"]) for s in app.spots_all])
+# zoom del panadapter
+w0 = app.view.win[1] - app.view.win[0]
+cx = int(app.view._x(14_010_000.0))
+app.view.spec.event_generate("<MouseWheel>", delta=120, x=cx, y=60)
+for i in range(15):
+    app.update(); time.sleep(0.05)
+app.view.spec.event_generate("<MouseWheel>", delta=120, x=cx, y=60)
+for i in range(15):
+    app.update(); time.sleep(0.05)
+w1 = app.view.win[1] - app.view.win[0]
+assert w1 < w0 * 0.7 and app.view.zoom, (w0, w1)
+f0 = app.view._freq_at(cx)
+assert abs(f0 - 14_010_000) < 1500, f0        # il punto sotto il cursore resta circa fermo
+subprocess.run(["import", "-window", "root", out.rsplit(".", 1)[0] + "_zoom.png"], check=False)
+app.view.reset_zoom()
+for i in range(15):
+    app.update(); time.sleep(0.05)
+assert not app.view.zoom
 # finestra di decodifica flottante: tasto destro sul panadapter vicino a I3ABC (14010 kHz)
 from flexcw.gui import highlight_calls
 t = "CQ CQ DE I3ABC K DL1XYZ DE I3ABC KN"

@@ -21,6 +21,7 @@ class Config:
     pan_id: str = ""
     band: str = ""
     invert_iq: bool = False
+    afc: bool = True            # il canale segue la deriva in frequenza del segnale
     detect_db: float = 8.0      # soglia di rilevamento segnale (dB sul rumore)
     max_channels: int = 120
     channel_timeout: float = 8.0
@@ -46,6 +47,11 @@ class Config:
 
     # --- DXCC ---
     cty_path: str = ""
+    master_path: str = ""
+    use_master: bool = True         # verifica dei call con il database master
+    master_only: bool = False       # spot solo per call presenti nel master
+    master_correct: bool = False    # sostituisce un call sconosciuto con l'unico call del master a distanza 1
+    verify_similar: bool = True     # tra call simili sulla stessa frequenza vince il piu' ripetuto
 
     # --- vista ---
     view_min_snr: float = 0.0

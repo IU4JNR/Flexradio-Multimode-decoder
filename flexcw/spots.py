@@ -6,6 +6,7 @@ import time
 
 from .bands import band_of
 from .logbook import WorkedDB
+from .master import similar
 
 CALL_RE = re.compile(
     r"^(?:[A-Z0-9]{1,3}/)?(?:[A-Z]{1,2}|[0-9][A-Z]|[A-Z][0-9])[0-9][A-Z]{1,4}(?:/[A-Z0-9]{1,4})?$")
@@ -13,9 +14,12 @@ CONTEXT = {"CQ", "DE", "TEST", "QRZ"}
 
 
 class SpotManager:
-    def __init__(self, cfg, emit, dxcc=None, worked=None, on_touch=None):
+    def __init__(self, cfg, emit, dxcc=None, worked=None, on_touch=None, master=None, on_remove=None):
         self.cfg = cfg
         self.emit = emit
+        self.master = master
+        self.on_remove = on_remove    # chiamata quando uno spot viene ritirato perche' un call simile vince
+        self.cands = {}               # call -> {freq, count, last}: conteggio decodifiche per la verifica
         self.on_touch = on_touch    # chiamata quando un nominativo gia' spottato viene ricevuto di nuovo
         self.dxcc = dxcc
         self.worked = worked if worked is not None else WorkedDB(path=None)
@@ -55,6 +59,17 @@ class SpotManager:
             self._rej("prefisso sconosciuto")
             return
         now = time.time()
+        m = self.master
+        if m is not None and m.count and cfg.use_master:
+            if w not in m:
+                near = m.near(w)
+                if cfg.master_correct and len(near) == 1:
+                    w = near[0]                         # correzione con il database
+                elif cfg.master_only:
+                    self._rej("non nel master")
+                    return
+        if cfg.verify_similar and not self._verify(w, fk, now):
+            return
         prev = self.seen.get(w)
         window = cfg.dupe_minutes * 60
         if cfg.spot_max_age > 0:
@@ -71,6 +86,40 @@ class SpotManager:
                        status=self.worked.status(ent, band) if ent else "", heard=now)
         self.seen[w] = (fk, sp)
         self.emit(sp)
+
+
+    # ------------------------------------------------------------ verifica call
+    def _score(self, call):
+        e = self.cands[call]
+        bonus = 3 if (self.master is not None and self.master.count and self.cfg.use_master
+                      and call in self.master) else 0
+        return e["count"] + bonus
+
+    def _verify(self, w, fk, now):
+        """Tra call simili sulla stessa frequenza resta quello decodificato piu' volte (o presente nel
+        master); lo spot dell'altro viene ritirato. Ritorna False se w perde."""
+        for c in [c for c, e in self.cands.items() if now - e["last"] > 600]:
+            del self.cands[c]
+        e = self.cands.get(w)
+        if e is None or abs(e["freq"] - fk) > 0.5:
+            e = self.cands[w] = dict(freq=fk, count=0, last=now)
+        e["count"] += 1
+        e["freq"], e["last"] = fk, now
+        rivals = [c for c, o in self.cands.items()
+                  if c != w and abs(o["freq"] - fk) * 1000.0 <= 150.0 and similar(c, w)]
+        mine = self._score(w)
+        for r in rivals:
+            rs = self._score(r)
+            if rs > mine or (rs == mine and r in self.seen):
+                self._rej("call simile")
+                return False
+        for r in rivals:                          # w vince: ritira gli spot degli altri
+            old = self.seen.pop(r, None)
+            if old:
+                old[1]["removed"] = True
+                if self.on_remove:
+                    self.on_remove(old[1], w)
+        return True
 
 
 class ClusterServer:

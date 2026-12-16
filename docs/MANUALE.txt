@@ -36,6 +36,19 @@ in VERDE (quello prima di "DE"). La finestra si sposta e si ridimensiona liberam
 se ne possono aprire quante si vuole. Pulsanti: Sintonizza, Pulisci, "In primo piano".
 Se il segnale sparisce la finestra mantiene il testo e si riaggancia se riappare entro 200 Hz.
 
+2c. ZOOM DEL PANADAPTER
+-----------------------
+Rotella del mouse sul panadapter o sul waterfall = zoom attorno al cursore. Trascinando con
+il tasto sinistro la vista ingrandita si sposta. I pulsanti + / - / 1:1 in alto zoomano al
+centro o tornano alla vista intera. Lo zoom non cambia i limiti di decodifica e si azzera
+cambiando banda. Il waterfall conserva la cronologia anche dopo lo zoom.
+
+2d. AFC
+-------
+La casella "AFC" (in alto a destra) fa seguire ai canali la deriva in frequenza dei segnali
+(TX instabili, chirp): il canale resta centrato sul tono, il decoder non perde il segnale e
+la frequenza dello spot e' stabile. Spenta, un segnale che deriva puo' generare piu' canali.
+
 3. FINESTRE REGOLABILI
 ----------------------
 - Trascina le barre di separazione tra panadapter, waterfall e tabelle per cambiare
@@ -77,6 +90,20 @@ Durata massima spot (Impostazioni -> Generale, predefinita 30 min, 0 = illimitat
 dall'ULTIMA decodifica del nominativo lo spot sparisce dalla tabella e scade anche sul panadapter della radio.
 Anti-duplicati: un nominativo gia' spottato non viene ripetuto, a meno che si sposti di
 almeno 200 Hz (modificabile in Filtri spot) o passi la finestra anti-duplicati (120 min).
+
+5b. VERIFICA DEI NOMINATIVI E MASTER
+------------------------------------
+- Call simili sulla stessa frequenza (differenza di un solo carattere, entro 150 Hz): resta
+  solo quello ripetuto piu' volte e l'altro viene cancellato dall'elenco (e dalla radio).
+  Esempio: IU4JNR, poi IU4JNL, poi ancora IU4JNR -> si consolida IU4JNR e IU4JNL sparisce.
+  A parita' resta il primo decodificato. Si disattiva in Impostazioni -> DXCC e log.
+- Database master (MASTER.DTA o MASTER.SCP): "Scarica master" o "Carica master da file".
+  I call presenti nel master valgono come tre decodifiche in piu' nella verifica. Opzioni:
+  "Spotta solo call presenti nel master" e "Correggi con il master i call a distanza 1"
+  (sostituisce un call sconosciuto con l'unico call del master che differisce di un carattere).
+  Formati letti: testo (un call per riga, # = commento) e file .DTA binari che contengono i
+  call in ASCII. Se il tuo MASTER.DTA non viene letto, esportalo in testo con MEdit oppure usa
+  MASTER.SCP (supercheckpartial.com).
 
 6. DXCC E LOG
 -------------

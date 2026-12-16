@@ -26,6 +26,7 @@ class Channel:
         self.text = ""
         self.word = ""
         self.words = []
+        self.afc = None          # stima di frequenza (bin frazionario) seguita dall'AFC
         self.raw = ""            # testo grezzo (anche '?'), per le finestre di decodifica
         self.rawn = 0            # caratteri grezzi emessi in totale
         self.votes = {}
@@ -230,18 +231,36 @@ class SkimmerEngine:
                 ch.dec = KeyDecoder(self.dt)
                 ch.hi = float(np.sqrt(2.0 * a[b - 1:b + 2].sum()))
                 self.channels[ch.id] = ch
+            elif not self.cfg.afc and ch.afc is not None:
+                pass                                       # AFC spento: il canale resta dov'e'
             elif b != ch.bin and a[b] > 1.2 * a[ch.bin]:
                 ch.bin = int(b)
             ch.last_seen = t
-            y0, y1, y2 = np.log(a[ch.bin - 1:ch.bin + 2] + 1e-30)
-            den = y0 - 2 * y1 + y2
-            d = 0.0 if den == 0 else float(np.clip(0.5 * (y0 - y2) / den, -0.5, 0.5))
-            ch.freq = self.center + (ch.bin + d - N // 2) * self.df
+            if self.cfg.afc or ch.afc is None:
+                self._afc_update(ch, a)
+            ch.freq = self.center + (ch.afc - N // 2) * self.df
         for cid in [i for i, c in self.channels.items()
                     if t - c.last_seen > self.cfg.channel_timeout]:
             c = self.channels.pop(cid)
             if c.word and self.on_word:
                 self.on_word(c, c.word)
+
+    def _afc_update(self, ch, a):
+        """AFC: stima fine della frequenza (interpolazione parabolica) filtrata, cosi' il canale
+        segue la deriva senza saltare tra i bin quando il segnale e' a riposo."""
+        b = ch.bin
+        y0, y1, y2 = np.log(a[b - 1:b + 2] + 1e-30)
+        den = y0 - 2 * y1 + y2
+        d = 0.0 if den == 0 else float(np.clip(0.5 * (y0 - y2) / den, -0.5, 0.5))
+        est = b + d
+        if ch.afc is None or abs(est - ch.afc) > 2.5:
+            ch.afc = est
+        else:
+            ch.afc += 0.25 * (est - ch.afc)
+        # il bin del canale segue la stima (con isteresi) quando la deriva supera mezzo bin
+        nb = int(round(ch.afc))
+        if nb != b and 2 <= nb < len(a) - 2 and a[nb] >= 0.6 * a[b]:
+            ch.bin = nb
 
     def _decode(self, P):
         nf = self.nf

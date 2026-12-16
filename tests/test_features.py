@@ -182,6 +182,42 @@ def test_noise_is_not_decoded():
             assert c["good"] < 0.5 or c["text"].strip() == "", c
 
 
+def _drift_signal(fs, secs, f0, f1, text, wpm=20, seed=3):
+    from test_dsp import keying
+    n = int(fs * secs)
+    rng = np.random.default_rng(seed)
+    x = (rng.normal(size=n) + 1j * rng.normal(size=n)) * 0.2 / np.sqrt(2)
+    k = np.tile(keying(text, wpm, fs), n // len(keying(text, wpm, fs)) + 1)[:n]
+    f = np.linspace(f0, f1, n)
+    ph = 2 * np.pi * np.cumsum(f) / fs
+    return (x + k * np.exp(1j * ph)).astype(np.complex64)
+
+
+def test_afc_follows_drift():
+    """Deriva di 120 Hz in 40 s: con AFC il canale segue e continua a decodificare; frequenza finale corretta."""
+    fs = 192000
+    res = {}
+    for afc in (True, False):
+        cfg = Config()
+        cfg.afc = afc
+        cfg.min_spot_snr = 3.0
+        spots = []
+        sm = SpotManager(cfg, spots.append)
+        eng = SkimmerEngine(fs, 14_050_000, cfg, sm.on_word)
+        eng.set_ranges(decode_ranges(cfg, 14_050_000, fs)[0])
+        x = _drift_signal(fs, 40, -20000.0, -19880.0, "CQ CQ DE I3ABC I3ABC K ")
+        for i in range(0, len(x), 4800):
+            eng.feed(x[i:i + 4800])
+            eng.process_pending()
+        ch = eng.snapshot()["channels"]
+        res[afc] = (ch, spots)
+    ch, spots = res[True]
+    assert ch and abs(ch[0]["freq"] - (14_050_000 - 19_880)) < 30.0, ch
+    assert any(s["call"] == "I3ABC" for s in spots)
+    ch2, _ = res[False]
+    print("AFC on:", round(ch[0]["freq"]), "AFC off:", [round(c["freq"]) for c in ch2])
+
+
 # ------------------------------------------------------------------------ DXCC
 def test_dxcc_builtin_lookups():
     d = Dxcc()
@@ -348,6 +384,87 @@ def test_spot_strict_prefix_and_status():
     cfg.strict_prefix = False
     _feed(sm, _Ch(freq=14_040_000.0), "JA1QRS")
     assert out[-1]["entity"] == "" and out[-1]["status"] == ""
+
+
+def _master_db():
+    from flexcw.master import MasterDB
+    calls = [f"I{a}{b}{x}{y}" for a in "KUZ" for b in "123456" for x in "ABCDE" for y in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]
+    calls += ["IU4JNR", "DL1XYZ"]
+    db = MasterDB()
+    db.load_bytes("\n".join(calls).encode())
+    return db
+
+
+def test_similar_calls_consolidation():
+    from flexcw.master import similar
+    assert similar("IU4JNR", "IU4JNL") and similar("IU4JNR", "IU4JN") and not similar("IU4JNR", "IU4JNR")
+    cfg = Config()
+    cfg.use_master = False
+    removed = []
+    out = []
+    sm = SpotManager(cfg, out.append, on_remove=lambda sp, w: removed.append((sp["call"], w)))
+    ch = _Ch()
+    # IU4JNR, poi IU4JNL, poi di nuovo IU4JNR: si consolida IU4JNR
+    _feed(sm, ch, "IU4JNR", 2)
+    _feed(sm, ch, "IU4JNL", 2)
+    _feed(sm, ch, "IU4JNR", 2)
+    assert [s["call"] for s in out] == ["IU4JNR"], out
+    assert not removed and sm.rejected.get("call simile")
+    # caso inverso: lo spot sbagliato esce per primo e poi viene ritirato
+    sm2 = SpotManager(cfg, out.__class__().append, on_remove=lambda sp, w: removed.append((sp["call"], w)))
+    spots2 = []
+    sm2.emit = spots2.append
+    ch = _Ch(freq=14_040_000.0)
+    _feed(sm2, ch, "IU4JNL", 2)
+    _feed(sm2, ch, "IU4JNR", 2)          # pari: resta il primo
+    assert [s["call"] for s in spots2] == ["IU4JNL"]
+    _feed(sm2, ch, "IU4JNR", 3)          # piu' ripetuto: vince
+    assert [s["call"] for s in spots2] == ["IU4JNL", "IU4JNR"]
+    assert removed == [("IU4JNL", "IU4JNR")] and spots2[0].get("removed")
+    # frequenze diverse: nessuna interferenza
+    sm3 = SpotManager(cfg, out.__class__().append)
+    s3 = []
+    sm3.emit = s3.append
+    _feed(sm3, _Ch(freq=14_030_000.0), "IU4JNR", 2)
+    _feed(sm3, _Ch(freq=14_050_000.0), "IU4JNL", 2)
+    assert {s["call"] for s in s3} == {"IU4JNR", "IU4JNL"}
+
+
+def test_master_verification():
+    db = _master_db()
+    cfg = Config()
+    s = []
+    sm = SpotManager(cfg, s.append, master=db)
+    ch = _Ch()
+    _feed(sm, ch, "IU4JNR", 2)           # nel master
+    _feed(sm, ch, "IU4JNL", 3)           # simile, non nel master: perde anche con piu' decodifiche (+3 bonus)
+    assert [x["call"] for x in s] == ["IU4JNR"]
+    cfg2 = Config()
+    cfg2.master_only = True
+    s2 = []
+    sm2 = SpotManager(cfg2, s2.append, master=db)
+    _feed(sm2, _Ch(), "IU4JNL", 3)
+    assert not s2 and sm2.rejected.get("non nel master")
+    cfg3 = Config()
+    cfg3.master_correct = True
+    s3 = []
+    sm3 = SpotManager(cfg3, s3.append, master=db)
+    _feed(sm3, _Ch(), "IU4JNL", 3)       # IU4JNR e' l'unico call del master a distanza 1
+    assert [x["call"] for x in s3] == ["IU4JNR"], s3
+
+
+def test_master_parsing_formats():
+    from flexcw.master import MasterDB
+    calls = [f"I{a}{b}{x}{y}" for a in "KUZ" for b in "123456" for x in "ABCDE" for y in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]
+    t = MasterDB(); n1 = t.load_bytes(("# master\n" + "\n".join(calls)).encode())
+    b = MasterDB(); n2 = b.load_bytes(b"\x00\x07" + b"\x00\x01".join(c.encode() for c in calls))
+    assert n1 == n2 == len(set(calls))
+    try:
+        MasterDB().load_bytes(b"niente di utile\n")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("file non valido accettato")
 
 
 # ----------------------------------------------------- modalita' slice e sintonia
