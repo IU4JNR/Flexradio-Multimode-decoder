@@ -586,8 +586,9 @@ class SettingsDialog(tk.Toplevel):
         self._check(f, 7, "Inverti I/Q (se i segnali sono specchiati)", "invert_iq")
         self._check(f, 8, "Invia gli spot al panadapter della radio", "spot_to_radio")
         self._check(f, 9, "Avviso sonoro per un nuovo Paese", "beep_new")
+        self._check(f, 10, "Cambiando banda sposta anche lo slice attivo", "band_moves_slice")
         ttk.Label(f, text="Rate, canale, endian e porta valgono alla prossima connessione.",
-                  style="Muted.TLabel").grid(row=10, column=0, columnspan=3, sticky="w", pady=(10, 0))
+                  style="Muted.TLabel").grid(row=11, column=0, columnspan=3, sticky="w", pady=(10, 0))
 
     def _tab_bandplan(self, nb):
         f = ttk.Frame(nb, padding=14)

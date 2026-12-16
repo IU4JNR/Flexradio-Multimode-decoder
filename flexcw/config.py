@@ -21,6 +21,7 @@ class Config:
     pan_id: str = ""
     band: str = ""
     invert_iq: bool = False
+    band_moves_slice: bool = True   # cambiando banda dal programma sposta anche lo slice attivo
     afc: bool = True            # il canale segue la deriva in frequenza del segnale
     detect_db: float = 8.0      # soglia di rilevamento segnale (dB sul rumore)
     max_channels: int = 120

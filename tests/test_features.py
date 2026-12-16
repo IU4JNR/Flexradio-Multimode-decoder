@@ -519,6 +519,9 @@ def test_follows_band_change_from_radio():
     assert abs(ctl.engine.center - 7_035_000) < 1, ctl.engine.center
     assert ctl.ranges and all(7_000_000 <= a and b <= 7_070_000 for a, b in ctl.ranges), ctl.ranges
     ctl.go_band("80m")                                        # cambio banda dal selettore dell'app
+    assert any(c.startswith("slice tune 0 3.51") for c in radio.cmds), radio.cmds[-6:]   # anche lo slice
+    ctl._on_pan(ctl.pan_id, {"center": "7.035"})              # stato vecchio in ritardo: ignorato
+    assert abs(ctl.engine.center - ctl.engine.center_pending) < 1 and ctl.engine.center < 3_700_000
     assert abs(ctl.engine.center - ctl.engine.center_pending) < 1 and 3_500_000 < ctl.engine.center < 3_700_000
     assert ctl.ranges and all(3_500_000 <= a and b <= 3_570_000 for a, b in ctl.ranges), ctl.ranges
     ctl.disconnect()

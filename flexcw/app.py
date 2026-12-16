@@ -1,7 +1,7 @@
 """Controller: collega radio -> motore DSP -> spot (radio, cluster telnet, GUI)."""
 import threading
 import time
-from .bands import BAND_ORDER, decode_ranges, describe_ranges, pan_center_for
+from .bands import BAND_ORDER, decode_ranges, describe_ranges, pan_center_for, band_of
 from .dxcc import Dxcc
 from .flexapi import FlexRadio, IQReceiver
 from .dsp import SkimmerEngine
@@ -16,6 +16,8 @@ class Controller:
         self.cfg, self.log, self.on_spot = cfg, log, on_spot
         self.on_remove = on_remove
         self._pan_logged = 0.0
+        self._pan_hold = (0.0, 0.0)      # (centro richiesto, scadenza): ignora stati vecchi della radio
+        self.last_freq = {}              # banda -> ultima frequenza sintonizzata (kHz)
         self.dxcc = dxcc if dxcc is not None else Dxcc()
         self.worked = worked if worked is not None else WorkedDB(path=None)
         self.range_note = ""
@@ -207,6 +209,9 @@ class Controller:
                 c = float(d["center"]) * 1e6
             except ValueError:
                 return
+            hc, until = self._pan_hold
+            if time.time() < until and abs(c - hc) > 1000.0:
+                return              # stato precedente al cambio banda appena richiesto: lo ignora
             if abs(c - self._pan_logged) > 500.0:
                 self._pan_logged = c
                 self.log(f"Panadapter {pid}: centro {c / 1e6:.4f} MHz, larghezza {d.get('bandwidth', '?')} MHz")
@@ -275,10 +280,24 @@ class Controller:
             st, _ = self._cmd(f"display {kind} set {self.pan_id} center={center / 1e6:.6f} bandwidth={bw:.6f}")
             if st == 0:
                 # la radio ha accettato: segui subito il nuovo centro (lo stato successivo lo confermera' o correggera')
+                self._pan_hold = (center, time.time() + 2.0)
+                self._pan_logged = center
                 if self.engine:
                     self.engine.center_pending = center
                     self.update_ranges()
+                if self.cfg.band_moves_slice:
+                    self._slice_to_band(name)
                 return
+
+    def _slice_to_band(self, name):
+        """Cambiando banda sposta anche lo slice attivo: ultima frequenza usata su quella banda,
+        altrimenti l'inizio della banda (+10 kHz, dentro il bandplan)."""
+        lo, hi = self.cfg.bandplan[name]
+        f = self.last_freq.get(name) or min(lo + 10.0, 0.5 * (lo + hi))
+        if self.radio and any(d.get("in_use") != "0" for d in list(self.radio.slices.values())):
+            self.tune(f)
+        else:
+            self.log("Cambio banda: nessuno slice da spostare")
 
     def tune(self, freq_khz):
         """Sintonizza uno slice sulla frequenza (kHz), solo se dentro il bandplan."""
@@ -295,6 +314,9 @@ class Controller:
             return False
         cands.sort(key=lambda x: x[1].get("active") != "1")      # prima lo slice attivo
         idx = cands[0][0]
+        b = band_of(freq_khz, self.cfg.bandplan)
+        if b:
+            self.last_freq[b] = freq_khz
         st, _ = self._cmd(f"slice tune {idx} {freq_khz / 1000.0:.6f}")
         return st == 0
 

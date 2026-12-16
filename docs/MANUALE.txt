@@ -14,7 +14,9 @@ Paese, SNR, velocita'). Usa l'API SmartSDR (porta TCP 4992) e lo stream DAX IQ.
 4. Consenti l'app nel firewall di Windows (rete privata): serve per ricevere i pacchetti UDP.
 5. Imposta il tuo nominativo in Impostazioni -> Generale.
 6. Il cambio banda si puo' fare dai pulsanti 160m...10m del programma oppure dalla radio /
-   da AetherSDR: il programma controlla lo stato del panadapter ogni 2 secondi e segue il
+   da AetherSDR. Dai pulsanti del programma si sposta anche lo slice attivo (sull'ultima
+   frequenza usata in quella banda, o a inizio banda); si disattiva in Impostazioni ->
+   Generale. Dalla radio il programma controlla lo stato del panadapter ogni 2 secondi e segue il
    nuovo centro (nel Log compare "Panadapter ... centro X MHz"). Non serve riconnettersi.
 
 2. LO SCHERMO
