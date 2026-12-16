@@ -20,7 +20,7 @@ Paese, SNR, velocita'). Usa l'API SmartSDR (porta TCP 4992) e lo stream DAX IQ.
   dalla zona di decodifica. Linee verdi = canali con nominativo, gialle = canali senza.
 - Waterfall: cronologia dello spettro. Doppio clic = sintonizza lo slice attivo su quella
   frequenza (solo dentro il bandplan).
-- Tabella "Spot DX": ogni nominativo decodificato con ora, eta', banda, Paese, stato
+- Tabella "Spot DX": ogni nominativo decodificato con ora, eta' (dall'ultima decodifica), banda, Paese, stato
   (nuovo DXCC / nuova banda / gia' lavorato), SNR (dB), qualita' (Q%) e WPM.
   Clic sull'intestazione = ordina. Doppio clic = sintonizza. Tasto destro = menu.
 - "Canali attivi": tutti i segnali che il programma sta decodificando in questo momento,
@@ -64,6 +64,8 @@ rumoroso viene ignorato per 30 secondi.
   stazioni deboli.
 Altri filtri: SNR minimo, conferme del nominativo (quante volte deve essere ricevuto),
 "richiedi CQ/DE prima del nominativo", controllo del prefisso.
+Durata massima spot (Impostazioni -> Generale, predefinita 30 min, 0 = illimitata): dopo questo tempo
+dall'ULTIMA decodifica del nominativo lo spot sparisce dalla tabella e scade anche sul panadapter della radio.
 Anti-duplicati: un nominativo gia' spottato non viene ripetuto, a meno che si sposti di
 almeno 200 Hz (modificabile in Filtri spot) o passi la finestra anti-duplicati (120 min).
 

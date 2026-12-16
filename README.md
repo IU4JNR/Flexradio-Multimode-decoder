@@ -18,6 +18,7 @@ rileva tutti i segnali CW nella banda coperta (fino a 192 kHz), li decodifica in
 - **Riconoscimento del rumore**: qualità per canale (keying, lettere valide, E/T/I spurie, velocità plausibile); i canali rumorosi non mostrano testo né generano spot. Filtro "Qualità ≥" accanto all'SNR, colonna Q% negli spot.
 - **Finestre regolabili**: separatori trascinabili tra panadapter, waterfall e tabelle; caselle per mostrare/nascondere ogni finestra; layout ricordato.
 - **Anti-duplicati**: un nominativo non si ripete se non si sposta di almeno 200 Hz (impostabile).
+- **Durata massima spot** (predefinita 30 min, 0 = illimitata): conta dall'ultima decodifica del nominativo; lo spot sulla radio viene rinnovato.
 - **Manuale**: pulsante *Aiuto* nell'app, `MANUALE.txt` installato con il programma (sorgente: `docs/MANUALE.txt`).
 
 ## Novità 1.1.0

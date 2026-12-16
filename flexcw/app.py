@@ -21,7 +21,7 @@ class Controller:
         self.radio = self.rx = self.engine = self.cluster = None
         self.pan_id = None
         self.stream_id = None
-        self.spots = SpotManager(cfg, self._spot, self.dxcc, self.worked)
+        self.spots = SpotManager(cfg, self._spot, self.dxcc, self.worked, self._touch)
         self.n_spots = 0
         self.warmup = 3.0
 
@@ -281,14 +281,25 @@ class Controller:
         self.on_spot(sp)
         if self.cluster:
             self.cluster.broadcast(sp)
+        self._radio_spot(sp)
+
+    def _touch(self, sp):
+        """Nominativo gia' spottato ricevuto di nuovo: rinnova lo spot sulla radio (al massimo ogni 60 s)."""
+        now = sp["heard"]
+        if now - sp.get("_sent", 0) >= 60:
+            self._radio_spot(sp)
+
+    def _radio_spot(self, sp):
         if self.cfg.spot_to_radio and self.connected:
+            sp["_sent"] = sp["heard"]
             f = lambda s: s.replace(" ", "\x7f")
+            life = self.cfg.spot_max_age * 60 if self.cfg.spot_max_age > 0 else self.cfg.spot_lifetime
             try:
                 self.radio.send(
                     f"spot add rx_freq={sp['freq_khz']/1000:.6f} callsign={sp['call']} mode=CW "
                     f"source=FlexCWSkimmer spotter_callsign={f(self.cfg.my_call)} "
                     f"comment={f('%d dB %d WPM' % (sp['snr'], sp['wpm']))} "
-                    f"timestamp={int(sp['time'])} lifetime_seconds={self.cfg.spot_lifetime}")
+                    f"timestamp={int(sp['heard'])} lifetime_seconds={life}")
             except Exception as e:
                 self.log(f"Invio spot fallito: {e}")
 

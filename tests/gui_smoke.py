@@ -86,6 +86,10 @@ for i in range(10):
     app.update(); time.sleep(0.05)
 subprocess.run(["import", "-window", "root", base + "_set4.png"], check=False)
 app._dlg.destroy()
+n0 = len(app.spots_all)
+app.spots_all[0]["time"] -= 3600; app.spots_all[0]["heard"] -= 3600          # spot di un'ora fa: oltre la durata massima (30 min)
+app._expire_spots()
+assert len(app.spots_all) == n0 - 1, "max spot life non applicato"
 assert not any(s["call"] == "JA9OUT" for s in app.spots_all), "spot fuori bandplan!"
 print("spot:", [(s["call"], s["freq_khz"], s["entity"], s["status"]) for s in app.spots_all])
 print("log:", app.log.get("1.0", "end").strip().splitlines()[-6:])

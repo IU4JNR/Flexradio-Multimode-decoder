@@ -26,6 +26,7 @@ class Config:
     channel_timeout: float = 8.0
     spot_to_radio: bool = True
     spot_lifetime: int = 600
+    spot_max_age: int = 30      # durata massima di uno spot in elenco e sulla radio (minuti, 0 = illimitata)
     telnet_port: int = 7300
 
     # --- bandplan e finestra di decodifica (kHz) ---
@@ -105,6 +106,7 @@ class Config:
         self.slice_span = min(max(float(self.slice_span), 0.1), 50.0)
         self.min_quality = min(max(float(self.min_quality), 0.0), 1.0)
         self.view_min_quality = min(max(float(self.view_min_quality), 0.0), 100.0)
+        self.spot_max_age = min(max(int(self.spot_max_age), 0), 1440)
         self.min_votes = max(1, int(self.min_votes))
         self.my_call = (self.my_call or "N0CALL").upper()
 

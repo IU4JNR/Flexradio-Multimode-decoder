@@ -317,8 +317,11 @@ def test_spot_dupes_and_context():
     _feed(sm, _Ch(), "I3ABC", 3)
     _feed(sm, _Ch(), "I3ABC", 3)                              # stessa freq entro 10 min: duplicato
     assert len(out) == 1
+    out[0]["heard"] -= 1000
+    h0 = out[0]["heard"]
     _feed(sm, _Ch(freq=14_030_150.0), "I3ABC", 2)             # +150 Hz: ancora duplicato
     assert len(out) == 1
+    assert out[0]["heard"] > h0 + 900, "la vita dello spot deve ripartire dall'ultima decodifica"
     _feed(sm, _Ch(freq=14_030_250.0), "I3ABC", 2)             # +250 Hz dall'ultimo spot: nuovo
     assert len(out) == 2
     _feed(sm, _Ch(freq=14_050_000.0), "I3ABC", 2)             # altra frequenza: nuovo spot

@@ -357,7 +357,8 @@ class SettingsDialog(tk.Toplevel):
         self._row(f, 3, "Ordine byte dei float IQ", "iq_endian", ["auto", "be", "le"])
         self._row(f, 4, "Soglia di rilevamento (dB)", "detect_db", hint="sul rumore")
         self._row(f, 5, "Porta cluster telnet", "telnet_port", hint="0 = disattivato")
-        self._row(f, 6, "Durata spot sulla radio (s)", "spot_lifetime")
+        self._row(f, 6, "Durata massima spot (min, 0 = illimitata)", "spot_max_age",
+                  hint="elenco e radio; poi lo spot sparisce")
         self._check(f, 7, "Inverti I/Q (se i segnali sono specchiati)", "invert_iq")
         self._check(f, 8, "Invia gli spot al panadapter della radio", "spot_to_radio")
         self._check(f, 9, "Avviso sonoro per un nuovo Paese", "beep_new")
@@ -498,7 +499,7 @@ class SettingsDialog(tk.Toplevel):
 
 # ===================================================================== finestra
 SORT_KEYS = {
-    "utc": lambda s: s["time"], "age": lambda s: s["time"],
+    "utc": lambda s: s["time"], "age": lambda s: s.get("heard", s["time"]),
     "call": lambda s: s["call"], "freq": lambda s: s["freq_khz"],
     "band": lambda s: BAND_ORDER.index(s["band"]) if s.get("band") in BAND_ORDER else 99,
     "entity": lambda s: s.get("entity") or "~", "snr": lambda s: s["snr"], "qual": lambda s: s.get("quality", 0), "wpm": lambda s: s["wpm"],
@@ -887,7 +888,7 @@ class App(tk.Tk):
         self._refresh_spots()
 
     def _spot_values(self, s, now):
-        return (time.strftime("%H:%M", time.gmtime(s["time"])), fmt_age(now - s["time"]), s["call"],
+        return (time.strftime("%H:%M", time.gmtime(s["time"])), fmt_age(now - s.get("heard", s["time"])), s["call"],
                 f"{s['freq_khz']:.1f}", s.get("band") or "", s.get("entity") or "",
                 STATUS_LABEL.get(s.get("status", ""), ""), s["snr"], s.get("quality", ""), s["wpm"])
 
@@ -943,6 +944,17 @@ class App(tk.Tk):
         if self._menu_spot:
             self.clipboard_clear()
             self.clipboard_append(self._menu_spot["call"])
+
+    def _expire_spots(self):
+        """Rimuove dall'elenco gli spot piu' vecchi della durata massima impostata."""
+        mx = self.cfg.spot_max_age
+        if mx <= 0 or not self.spots_all:
+            return
+        limit = time.time() - mx * 60
+        keep = [s for s in self.spots_all if s.get("heard", s["time"]) >= limit]
+        if len(keep) != len(self.spots_all):
+            self.spots_all[:] = keep
+            self._refresh_spots()
 
     def _ch_dbl(self, _e):
         sel = self.ch_tv.selection()
@@ -1068,10 +1080,11 @@ class App(tk.Tk):
                 self._set_status()
                 self._update_band_buttons()
         if self._tick_n % 5 == 0:
+            self._expire_spots()
             now = time.time()
             for iid, s in list(self.iid_spot.items())[:300]:
                 try:
-                    self.spot_tv.set(iid, "age", fmt_age(now - s["time"]))
+                    self.spot_tv.set(iid, "age", fmt_age(now - s.get("heard", s["time"])))
                 except tk.TclError:
                     pass
         self.after(REFRESH_MS, self._tick)

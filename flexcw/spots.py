@@ -13,9 +13,10 @@ CONTEXT = {"CQ", "DE", "TEST", "QRZ"}
 
 
 class SpotManager:
-    def __init__(self, cfg, emit, dxcc=None, worked=None):
+    def __init__(self, cfg, emit, dxcc=None, worked=None, on_touch=None):
         self.cfg = cfg
         self.emit = emit
+        self.on_touch = on_touch    # chiamata quando un nominativo gia' spottato viene ricevuto di nuovo
         self.dxcc = dxcc
         self.worked = worked if worked is not None else WorkedDB(path=None)
         self.seen = {}          # call -> (freq_khz, time)
@@ -55,14 +56,21 @@ class SpotManager:
             return
         now = time.time()
         prev = self.seen.get(w)
-        if prev and abs(prev[0] - fk) * 1000.0 < cfg.dupe_hz and now - prev[1] < cfg.dupe_minutes * 60:
+        window = cfg.dupe_minutes * 60
+        if cfg.spot_max_age > 0:
+            window = min(window, cfg.spot_max_age * 60)     # dopo la scadenza lo spot puo' ricomparire
+        if prev and abs(prev[0] - fk) * 1000.0 < cfg.dupe_hz and now - prev[1]["heard"] < window:
+            prev[1]["heard"] = now          # la vita dello spot riparte dall'ultima decodifica
+            if self.on_touch:
+                self.on_touch(prev[1])
             return
-        self.seen[w] = (fk, now)
         ch.call = w
-        self.emit(dict(call=w, freq_khz=round(fk, 1), snr=int(round(ch.snr)),
+        sp = dict(call=w, freq_khz=round(fk, 1), snr=int(round(ch.snr)),
                        wpm=int(round(ch.wpm)), time=now, context=ch.text[-30:].strip(),
                        quality=int(round(ch.dec.quality * 100)), band=band, entity=ent.name if ent else "", cont=ent.cont if ent else "",
-                       status=self.worked.status(ent, band) if ent else ""))
+                       status=self.worked.status(ent, band) if ent else "", heard=now)
+        self.seen[w] = (fk, sp)
+        self.emit(sp)
 
 
 class ClusterServer:
