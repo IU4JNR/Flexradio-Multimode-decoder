@@ -36,5 +36,5 @@ if "%ISCC%"=="" (
 "%ISCC%" installer\FlexCWSkimmer.iss || exit /b 1
 
 echo.
-echo Fatto: dist\FlexCWSkimmer-Setup-1.1.0.exe
+echo Fatto: dist\FlexCWSkimmer-Setup-1.2.0.exe
 endlocal

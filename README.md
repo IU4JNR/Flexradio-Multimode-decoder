@@ -13,6 +13,13 @@ rileva tutti i segnali CW nella banda coperta (fino a 192 kHz), li decodifica in
   a cui collegare N1MM+, DXLab, Logger32, Win-Test, ecc.
 - Pulsanti banda (160–10 m) per spostare il panadapter.
 
+## Novità 1.2.0
+
+- **Riconoscimento del rumore**: qualità per canale (keying, lettere valide, E/T/I spurie, velocità plausibile); i canali rumorosi non mostrano testo né generano spot. Filtro "Qualità ≥" accanto all'SNR, colonna Q% negli spot.
+- **Finestre regolabili**: separatori trascinabili tra panadapter, waterfall e tabelle; caselle per mostrare/nascondere ogni finestra; layout ricordato.
+- **Anti-duplicati**: un nominativo non si ripete se non si sposta di almeno 200 Hz (impostabile).
+- **Manuale**: pulsante *Aiuto* nell'app, `MANUALE.txt` installato con il programma (sorgente: `docs/MANUALE.txt`).
+
 ## Novità 1.1.0
 
 - **Bandplan per banda** (Impostazioni → Bandplan e decodifica). Predefiniti: 160m 1800-1850, 80m 3500-3570, 40m 7000-7070, 30m 10100-10140, 20m 14000-14070, 17m 18068-18120, 15m 21000-21080, 12m 24890-24920, 10m 28000-28300 kHz. Il decoder non va mai oltre questi limiti.
@@ -33,7 +40,7 @@ rileva tutti i segnali CW nella banda coperta (fino a 192 kHz), li decodifica in
 
 1. Installa [Python 3.10+](https://www.python.org/downloads/) (con tkinter) e [Inno Setup 6](https://jrsoftware.org/isdl.php).
 2. Doppio clic su `build.bat`.
-3. L'installer è in `dist\FlexCWSkimmer-Setup-1.1.0.exe`.
+3. L'installer è in `dist\FlexCWSkimmer-Setup-1.2.0.exe`.
 
 **Opzione B – senza Windows, con GitHub**
 

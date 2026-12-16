@@ -69,6 +69,8 @@ class SkimmerEngine:
     def reset(self):
         with self.lock:
             self.channels = {}
+            self.ignored = {}       # bin -> istante fino a cui e' ignorato (rumore)
+            self.dead = set()
             self.avg = None
             self.nf = None
             self.blk = 0
@@ -206,7 +208,14 @@ class SkimmerEngine:
         thr = 10 ** (self.cfg.detect_db / 10)
         mx = np.maximum.reduce([np.roll(a, k) for k in (-2, -1, 1, 2)])
         cand = np.where((a / nf > thr) & (a >= mx) & self.valid)[0]
+        for k in [k for k, v in self.ignored.items() if v < t]:
+            del self.ignored[k]
+        for cid in self.dead:
+            self.channels.pop(cid, None)
+        self.dead = set()
         for b in cand:
+            if any(abs(b - k) <= 2 for k in self.ignored):
+                continue
             ch = None
             for c in self.channels.values():
                 if abs(c.bin - b) <= 2:
@@ -251,6 +260,16 @@ class SkimmerEngine:
                 self._text(ch, txt)
 
     def _text(self, ch, txt):
+        # caratteri spuri: se il canale sembra rumore (qualita' bassa) il testo non viene mostrato
+        # ne' usato per gli spot; i contatori continuano ad aggiornarsi
+        qmin = getattr(self.cfg, "min_quality", 0.0)
+        if ch.dec.letters >= 10 and ch.dec.quality < 0.6 * qmin:
+            self.ignored[ch.bin] = self.clock + 30.0       # blocca il rumore per 30 s
+            self.dead.add(ch.id)
+        if ch.dec.letters >= 6 and ch.dec.quality < qmin:
+            ch.word = ""
+            return
+        txt = txt.replace("?", "") if ch.dec.valid < 0.8 else txt
         ch.text = (ch.text + txt)[-160:]
         for c in txt:
             if c == " ":
@@ -277,7 +296,7 @@ class SkimmerEngine:
                 return None
             spec = (10 * np.log10(self.avg / self.norm + 1e-20)).astype(np.float32)
             chans = [dict(id=c.id, freq=c.freq, snr=c.snr, wpm=c.wpm, text=c.text[-48:],
-                          call=c.call, good=c.dec.good if c.dec else 0.0)
+                          call=c.call, good=c.dec.quality if c.dec else 0.0)
                      for c in self.channels.values()]
             ranges = None if self.ranges is None else list(self.ranges)
         return dict(spec=spec, center=self.center, fs=self.fs, N=self.N, df=self.df,

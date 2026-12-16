@@ -31,6 +31,9 @@ class _Ch:
         self.freq, self.snr, self.words, self.votes, self.text = freq, snr, list(words), {}, "CQ DE X"
         self.dec = KeyDecoder(0.005)
         self.dec.good = good
+        self.dec.letters = 20
+        self.dec.valid = 1.0
+        self.dec.short = 0.0
         self.dec.dot = 0.06
         self.call = ""
 
@@ -142,6 +145,41 @@ def test_range_change_drops_channels_outside():
     assert len(eng.channels) == 1
     eng.set_ranges([(14_040_000.0, 14_050_000.0)])      # il segnale a 14030 non e' piu' nella finestra
     assert len(eng.channels) == 0
+
+
+def test_noise_is_not_decoded():
+    """Portanti con keying casuale (rumore/QRM): niente spot e testo soppresso, la stazione vera resta."""
+    fs = 192000
+    cfg = Config()
+    cfg.min_spot_snr = 3.0
+    spots = []
+    sm = SpotManager(cfg, spots.append)
+    eng = SkimmerEngine(fs, 14_050_000, cfg, sm.on_word)
+    eng.set_ranges(decode_ranges(cfg, 14_050_000, fs)[0])
+    n = fs * 60
+    t = np.arange(n) / fs
+    rng = np.random.default_rng(5)
+    x = (rng.normal(size=n) + 1j * rng.normal(size=n)) * 0.15
+    for off in (-25000, 10000, 30000):
+        key = np.zeros(n)
+        i = 0
+        while i < n:
+            d = int(rng.uniform(0.01, 0.4) * fs)          # durate casuali, senza ritmo
+            key[i:i + d] = rng.random() < 0.5
+            i += d
+        x = x + 0.8 * key * np.exp(2j * np.pi * off * t)
+    st = [(-5000, 20, "CQ CQ DE I3ABC I3ABC K ", 1.0)]
+    x = x + synth(fs, 60, st, noise=0.0)
+    x = x.astype(np.complex64)
+    for i in range(0, n, 4800):
+        eng.feed(x[i:i + 4800])
+        eng.process_pending()
+    calls = {s["call"] for s in spots}
+    print("spot:", calls, "rifiuti:", sm.rejected)
+    assert calls == {"I3ABC"}, calls
+    for c in eng.snapshot()["channels"]:
+        if abs(c["freq"] - 14_045_000) > 500:
+            assert c["good"] < 0.5 or c["text"].strip() == "", c
 
 
 # ------------------------------------------------------------------------ DXCC
@@ -270,7 +308,7 @@ def test_spot_requires_votes_quality_snr_and_plan():
     _feed(sm, _Ch(snr=1.0), "I3ABC")
     _feed(sm, _Ch(freq=14_090_000.0), "I3ABC")                # fuori bandplan: mai spot
     assert not out
-    assert sm.rejected.get("keying scadente") and sm.rejected.get("SNR basso") and sm.rejected.get("fuori bandplan")
+    assert sm.rejected.get("qualita' bassa") and sm.rejected.get("SNR basso") and sm.rejected.get("fuori bandplan")
 
 
 def test_spot_dupes_and_context():
@@ -279,8 +317,12 @@ def test_spot_dupes_and_context():
     _feed(sm, _Ch(), "I3ABC", 3)
     _feed(sm, _Ch(), "I3ABC", 3)                              # stessa freq entro 10 min: duplicato
     assert len(out) == 1
-    _feed(sm, _Ch(freq=14_050_000.0), "I3ABC", 2)             # altra frequenza: nuovo spot
+    _feed(sm, _Ch(freq=14_030_150.0), "I3ABC", 2)             # +150 Hz: ancora duplicato
+    assert len(out) == 1
+    _feed(sm, _Ch(freq=14_030_250.0), "I3ABC", 2)             # +250 Hz dall'ultimo spot: nuovo
     assert len(out) == 2
+    _feed(sm, _Ch(freq=14_050_000.0), "I3ABC", 2)             # altra frequenza: nuovo spot
+    assert len(out) == 3
     cfg.require_context = True
     sm, out = _manager(cfg)
     _feed(sm, _Ch(), "I3ABC", 3)

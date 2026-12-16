@@ -48,6 +48,27 @@ while time.time() - t0 < 38:
 app.update()
 subprocess.run(["import", "-window", "root", out], check=False)
 base = out.rsplit(".", 1)[0]
+# finestre regolabili
+h0 = app.view.wf.winfo_height()
+app.view.pw.sash_place(0, 0, app.view.spec.winfo_height() + 60)
+for i in range(20):
+    app.update(); time.sleep(0.05)
+assert app.view.wf.winfo_height() < h0, "il separatore non ridimensiona il waterfall"
+app.v_out.set(False); app._apply_layout(); app.update()
+assert not app.main_pw.panes()[1:], "output nascosto"
+app.v_wf.set(False); app._apply_layout(); app.update()
+for i in range(20):
+    app.update(); time.sleep(0.05)
+subprocess.run(["import", "-window", "root", out.rsplit(".", 1)[0] + "_nowf.png"], check=False)
+app.v_wf.set(True); app.v_out.set(True); app._apply_layout(); app.update()
+assert len(app.view.pw.panes()) == 2 and len(app.main_pw.panes()) == 2
+app._save_layout()
+assert app.cfg.sash_spec > 0 and app.cfg.sash_main > 0
+app._help(); app.update()
+subprocess.run(["import", "-window", "root", out.rsplit(".", 1)[0] + "_help.png"], check=False)
+for w in list(app.children.values()):
+    if isinstance(w, __import__("tkinter").Toplevel):
+        w.destroy()
 app._settings()
 for i in range(20):
     app.update(); time.sleep(0.05)

@@ -2,7 +2,7 @@
 ; Compilare DOPO aver eseguito PyInstaller (vedi build.bat): richiede dist\FlexCWSkimmer\
 
 #define MyAppName "Flex CW Skimmer"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.2.0"
 #define MyAppExe "FlexCWSkimmer.exe"
 
 [Setup]
@@ -33,9 +33,11 @@ Name: "firewall"; Description: "Consenti l'app nel firewall di Windows (necessar
 
 [Files]
 Source: "..\dist\FlexCWSkimmer\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion createallsubdirs
+Source: "..\docs\MANUALE.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"
+Name: "{autoprograms}\{#MyAppName} - Manuale"; Filename: "{app}\MANUALE.txt"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: desktopicon
 
 [Run]

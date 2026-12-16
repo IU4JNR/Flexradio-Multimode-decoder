@@ -36,18 +36,25 @@ class Config:
 
     # --- qualita' degli spot ---
     min_spot_snr: float = 6.0
-    min_quality: float = 0.55   # qualita' minima del keying (0..1)
+    min_quality: float = 0.50   # qualita' minima della decodifica (0..1)
     min_votes: int = 2          # conferme minime del nominativo
     require_context: bool = False   # richiede CQ/DE/TEST/QRZ prima del nominativo
     strict_prefix: bool = True      # scarta nominativi con prefisso sconosciuto (solo con cty.dat completo)
-    dupe_minutes: int = 10
-    dupe_khz: float = 1.0
+    dupe_minutes: int = 120     # finestra anti-duplicati
+    dupe_hz: float = 200.0      # un nominativo si ripete solo se si sposta di almeno questi Hz
 
     # --- DXCC ---
     cty_path: str = ""
 
     # --- vista ---
     view_min_snr: float = 0.0
+    win_geometry: str = ""
+    sash_main: int = 0          # posizione separatori (pixel)
+    sash_spec: int = 0
+    show_spec: bool = True
+    show_wf: bool = True
+    show_bottom: bool = True
+    view_min_quality: float = 0.0   # filtro di visualizzazione, % (0-100)
     view_band: str = "Tutte"
     view_only_new: bool = False
     beep_new: bool = True       # avviso sonoro per un nuovo Paese
@@ -96,6 +103,8 @@ class Config:
                 seg[band] = [lo, hi]
         self.segments = seg
         self.slice_span = min(max(float(self.slice_span), 0.1), 50.0)
+        self.min_quality = min(max(float(self.min_quality), 0.0), 1.0)
+        self.view_min_quality = min(max(float(self.view_min_quality), 0.0), 100.0)
         self.min_votes = max(1, int(self.min_votes))
         self.my_call = (self.my_call or "N0CALL").upper()
 

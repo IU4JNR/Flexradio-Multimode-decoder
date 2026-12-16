@@ -111,16 +111,28 @@ def apply_theme(root):
 class SpectrumView(ttk.Frame):
     """Spettro e waterfall zoomati sulla finestra di decodifica (mai oltre il bandplan)."""
 
-    SPEC_H = 150
-    WF_H = 170
+    MIN_H = 50
+
+    @property
+    def SPEC_H(self):
+        return max(self.spec.winfo_height(), self.MIN_H)
+
+    @property
+    def WF_H(self):
+        return max(self.wf.winfo_height(), self.MIN_H)
 
     def __init__(self, master, on_tune, on_motion):
         super().__init__(master)
         self.on_tune, self.on_motion = on_tune, on_motion
-        self.spec = tk.Canvas(self, height=self.SPEC_H, bg="#0c1016", highlightthickness=0)
-        self.wf = tk.Canvas(self, height=self.WF_H, bg="#000000", highlightthickness=0)
-        self.spec.pack(fill="x")
-        self.wf.pack(fill="x", pady=(1, 0))
+        # panadapter e waterfall stanno in un pannello con separatore trascinabile
+        self.pw = tk.PanedWindow(self, orient="vertical", sashwidth=6, sashrelief="flat",
+                                 bg="#2a3340", borderwidth=0)
+        self.pw.pack(fill="both", expand=True)
+        self.spec = tk.Canvas(self.pw, height=150, bg="#0c1016", highlightthickness=0)
+        self.wf = tk.Canvas(self.pw, height=170, bg="#000000", highlightthickness=0)
+        self.show_spec = self.show_wf = True
+        self.pw.add(self.spec, minsize=self.MIN_H, stretch="always")
+        self.pw.add(self.wf, minsize=self.MIN_H, stretch="always")
         for cv in (self.spec, self.wf):
             cv.bind("<Double-Button-1>", self._dbl)
             cv.bind("<Motion>", self._motion)
@@ -135,6 +147,20 @@ class SpectrumView(ttk.Frame):
         self.msg = "Non connesso"
 
     # ------------------------------------------------------------------ util
+    def set_visible(self, spec, wf):
+        """Mostra/nasconde panadapter e waterfall."""
+        for cv, want, cur in ((self.spec, spec, self.show_spec), (self.wf, wf, self.show_wf)):
+            if want and not cur:
+                self.pw.add(cv, minsize=self.MIN_H, stretch="always")
+            elif cur and not want:
+                self.pw.forget(cv)
+        # l'ordine resta panadapter sopra, waterfall sotto
+        if spec and wf:
+            self.pw.forget(self.wf)
+            self.pw.add(self.wf, minsize=self.MIN_H, stretch="always")
+        self.show_spec, self.show_wf = spec, wf
+        self.key = None
+
     def _freq_at(self, x):
         lo, hi = self.win
         return lo + max(0.0, min(1.0, x / max(self.W, 1))) * (hi - lo)
@@ -191,9 +217,9 @@ class SpectrumView(ttk.Frame):
 
     # ----------------------------------------------------------------- draw
     def update(self, snap, rows):
-        W = max(self.spec.winfo_width(), 300)
+        W = max(self.pw.winfo_width(), 300)
         lo, hi = self._window(snap)
-        key = (round(lo), round(hi), W, snap["N"], round(snap["center"]),
+        key = (round(lo), round(hi), W, self.SPEC_H, self.WF_H, snap["N"], round(snap["center"]),
                tuple(snap["ranges"] or ()))
         if key != self.key:
             self._reset(snap, lo, hi, W)
@@ -213,7 +239,7 @@ class SpectrumView(ttk.Frame):
             line = LUT[(ix * 255).astype(np.uint8)]
             self.img[1:] = self.img[:-1]
             self.img[0] = line
-        if rows:
+        if rows and self.show_wf:
             shown = (self.img * self.mask).astype(np.uint8)
             ppm = b"P6 %d %d 255\n" % (W, self.WF_H) + shown.tobytes()
             self.photo = tk.PhotoImage(data=ppm, format="PPM")
@@ -221,7 +247,8 @@ class SpectrumView(ttk.Frame):
             self.wf.create_image(0, 0, image=self.photo, anchor="nw", tags="img")
             self.wf.tag_lower("img")
 
-        self._draw_spec(snap, spec_cols, lo, hi, W, span)
+        if self.show_spec:
+            self._draw_spec(snap, spec_cols, lo, hi, W, span)
 
     def _x(self, f):
         lo, hi = self.win
@@ -388,10 +415,10 @@ class SettingsDialog(tk.Toplevel):
         f = ttk.Frame(nb, padding=14)
         nb.add(f, text="Filtri spot")
         self._row(f, 0, "SNR minimo (dB)", "min_spot_snr")
-        self._row(f, 1, "Qualita' minima del keying (0-1)", "min_quality", hint="piu' alto = meno falsi")
+        self._row(f, 1, "Qualita' minima decodifica (0-1)", "min_quality", hint="keying+lettere valide; piu' alto = meno rumore")
         self._row(f, 2, "Conferme del nominativo", "min_votes", hint="quante volte va decodificato")
-        self._row(f, 3, "Blocco duplicati (minuti)", "dupe_minutes")
-        self._row(f, 4, "Stessa frequenza entro (kHz)", "dupe_khz")
+        self._row(f, 3, "Finestra anti-duplicati (minuti)", "dupe_minutes")
+        self._row(f, 4, "Spostamento minimo per ripetere (Hz)", "dupe_hz")
         self._check(f, 5, "Richiedi CQ / DE / TEST / QRZ prima del nominativo", "require_context")
         self._check(f, 6, "Scarta nominativi con prefisso sconosciuto (con cty.dat completo)", "strict_prefix")
 
@@ -474,13 +501,13 @@ SORT_KEYS = {
     "utc": lambda s: s["time"], "age": lambda s: s["time"],
     "call": lambda s: s["call"], "freq": lambda s: s["freq_khz"],
     "band": lambda s: BAND_ORDER.index(s["band"]) if s.get("band") in BAND_ORDER else 99,
-    "entity": lambda s: s.get("entity") or "~", "snr": lambda s: s["snr"], "wpm": lambda s: s["wpm"],
+    "entity": lambda s: s.get("entity") or "~", "snr": lambda s: s["snr"], "qual": lambda s: s.get("quality", 0), "wpm": lambda s: s["wpm"],
     "status": lambda s: {NEW_DXCC: 0, NEW_BAND: 1, WORKED: 2}.get(s.get("status", ""), 3),
 }
 SPOT_COLS = (("utc", "UTC", 62, "center"), ("age", "Età", 56, "center"),
              ("call", "Nominativo", 120, "w"), ("freq", "kHz", 86, "e"), ("band", "Banda", 56, "center"),
              ("entity", "Paese", 200, "w"), ("status", "Stato", 120, "w"),
-             ("snr", "dB", 44, "center"), ("wpm", "WPM", 50, "center"))
+             ("snr", "dB", 44, "center"), ("qual", "Q%", 44, "center"), ("wpm", "WPM", 50, "center"))
 
 
 def fmt_age(sec):
@@ -500,6 +527,9 @@ class App(tk.Tk):
         self.minsize(1000, 700)
         apply_theme(self)
         self.cfg = Config.load()
+        import re
+        if re.fullmatch(r"\d+x\d+[+-]\d+[+-]\d+", self.cfg.win_geometry or ""):
+            self.geometry(self.cfg.win_geometry)
         self.dxcc = Dxcc()
         self.dxcc.auto_load(self.cfg.cty_path)
         self.worked = WorkedDB()
@@ -515,6 +545,9 @@ class App(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self._close)
         self.after(REFRESH_MS, self._tick)
         self._set_status()
+        self.pane_out = True
+        self._apply_layout()
+        self.after(200, self._restore_sashes)
         self.view.show_message("Non connesso: premi Connetti")
         self._log(f"Paesi: {self.dxcc.source} ({self.dxcc.count} entità)")
         self._update_band_buttons()
@@ -535,6 +568,7 @@ class App(tk.Tk):
         self.status = ttk.Label(top, text="", style="Muted.TLabel")
         self.status.pack(side="left", padx=6)
         ttk.Button(top, text="Impostazioni…", command=self._settings).pack(side="right")
+        ttk.Button(top, text="Aiuto", command=self._help).pack(side="right", padx=6)
 
         bar = ttk.Frame(self, padding=(10, 6, 10, 2))
         bar.pack(fill="x")
@@ -554,17 +588,36 @@ class App(tk.Tk):
         self.range_lbl.pack(side="left", padx=10)
         self.cursor_lbl = ttk.Label(bar, text="", font=FONT_MONO)
         self.cursor_lbl.pack(side="right")
+        self.v_spec = tk.BooleanVar(value=self.cfg.show_spec)
+        self.v_wf = tk.BooleanVar(value=self.cfg.show_wf)
+        self.v_out = tk.BooleanVar(value=self.cfg.show_bottom)
+        for txt, var in (("Output", self.v_out), ("Waterfall", self.v_wf), ("Panadapter", self.v_spec)):
+            ttk.Checkbutton(bar, text=txt, variable=var, command=self._apply_layout).pack(side="right", padx=4)
+        ttk.Label(bar, text="Finestre:", style="Muted.TLabel").pack(side="right", padx=(10, 0))
 
-        self.view = SpectrumView(self, self._tune, self._motion)
-        self.view.pack(fill="x", padx=10, pady=(4, 6))
+        self.main_pw = tk.PanedWindow(self, orient="vertical", sashwidth=6, sashrelief="flat",
+                                      bg="#2a3340", borderwidth=0)
+        self.main_pw.pack(fill="both", expand=True, padx=10, pady=(4, 0))
+        self.view = SpectrumView(self.main_pw, self._tune, self._motion)
+        self.bottom = ttk.Frame(self.main_pw)
+        self.main_pw.add(self.view, minsize=60, stretch="always")
+        self.main_pw.add(self.bottom, minsize=120, stretch="always")
+        self.pane_view = True
 
-        flt = ttk.Frame(self, padding=(10, 0, 10, 4))
+        flt = ttk.Frame(self.bottom, padding=(0, 6, 0, 4))
         flt.pack(fill="x")
         ttk.Label(flt, text="SNR ≥").pack(side="left")
         self.f_snr = tk.StringVar(value=f"{self.cfg.view_min_snr:g}")
         sp = ttk.Spinbox(flt, from_=0, to=60, width=4, textvariable=self.f_snr, command=self._filters_changed)
         sp.pack(side="left", padx=(4, 10))
         sp.bind("<KeyRelease>", lambda e: self._filters_changed())
+        ttk.Label(flt, text="Qualità ≥").pack(side="left")
+        self.f_q = tk.StringVar(value=f"{self.cfg.view_min_quality:g}")
+        sq = ttk.Spinbox(flt, from_=0, to=100, increment=5, width=4, textvariable=self.f_q,
+                         command=self._filters_changed)
+        sq.pack(side="left", padx=(4, 2))
+        sq.bind("<KeyRelease>", lambda e: self._filters_changed())
+        ttk.Label(flt, text="%").pack(side="left", padx=(0, 10))
         ttk.Label(flt, text="Banda").pack(side="left")
         self.f_band = tk.StringVar(value=self.cfg.view_band)
         fb = ttk.Combobox(flt, textvariable=self.f_band, width=7, state="readonly",
@@ -583,8 +636,8 @@ class App(tk.Tk):
         ttk.Button(flt, text="Esporta CSV", command=lambda: self._export("csv")).pack(side="right", padx=4)
         ttk.Button(flt, text="Importa log ADIF…", command=self.import_adif).pack(side="right", padx=4)
 
-        nb = ttk.Notebook(self)
-        nb.pack(fill="both", expand=True, padx=10, pady=(0, 4))
+        nb = ttk.Notebook(self.bottom)
+        nb.pack(fill="both", expand=True, pady=(0, 4))
         self.nb = nb
         tab = ttk.Frame(nb)
         nb.add(tab, text="Spot DX")
@@ -627,12 +680,77 @@ class App(tk.Tk):
         self.footer = ttk.Label(self, text="", style="Muted.TLabel", padding=(10, 0, 10, 6))
         self.footer.pack(fill="x")
 
+    # ------------------------------------------------------------ layout
+    def _apply_layout(self, first=False):
+        spec, wf, out = self.v_spec.get(), self.v_wf.get(), self.v_out.get()
+        self.view.set_visible(spec, wf)
+        show_view = spec or wf
+        for w, want, cur in ((self.view, show_view, self.pane_view), (self.bottom, out, self.pane_out)):
+            if want and not cur:
+                self.main_pw.add(w, minsize=60 if w is self.view else 120, stretch="always")
+            elif cur and not want:
+                self.main_pw.forget(w)
+        if show_view and out:       # ordine: grafici sopra, tabelle sotto
+            self.main_pw.forget(self.bottom)
+            self.main_pw.add(self.bottom, minsize=120, stretch="always")
+        self.pane_view, self.pane_out = show_view, out
+        if not (show_view or out):
+            self.v_out.set(True)
+            self._apply_layout()
+
+    def _restore_sashes(self):
+        try:
+            if self.cfg.sash_main > 0 and self.pane_view and self.pane_out:
+                self.main_pw.sash_place(0, 0, self.cfg.sash_main)
+            if self.cfg.sash_spec > 0 and self.view.show_spec and self.view.show_wf:
+                self.view.pw.sash_place(0, 0, self.cfg.sash_spec)
+        except tk.TclError:
+            pass
+
+    def _save_layout(self):
+        c = self.cfg
+        try:
+            c.win_geometry = self.geometry()
+            c.show_spec, c.show_wf, c.show_bottom = self.v_spec.get(), self.v_wf.get(), self.v_out.get()
+            if self.pane_view and self.pane_out:
+                c.sash_main = int(self.main_pw.sash_coord(0)[1])
+            if self.view.show_spec and self.view.show_wf:
+                c.sash_spec = int(self.view.pw.sash_coord(0)[1])
+        except (tk.TclError, ValueError):
+            pass
+
     # ------------------------------------------------------------- utilita'
     def _log(self, msg):
         self.log.configure(state="normal")
         self.log.insert("end", time.strftime("%H:%M:%S ") + msg + "\n")
         self.log.see("end")
         self.log.configure(state="disabled")
+
+    def _help(self):
+        from .manual import MANUAL
+        w = tk.Toplevel(self)
+        w.title("Manuale - " + APP_NAME)
+        w.configure(bg=BG)
+        w.geometry("760x640")
+        bar = ttk.Frame(w, padding=6)
+        bar.pack(fill="x", side="bottom")
+
+        def save():
+            from tkinter import filedialog
+            f = filedialog.asksaveasfilename(parent=w, defaultextension=".txt", initialfile="MANUALE.txt")
+            if f:
+                with open(f, "w", encoding="utf-8") as fh:
+                    fh.write(MANUAL)
+        ttk.Button(bar, text="Salva come file…", command=save).pack(side="left")
+        ttk.Button(bar, text="Chiudi", command=w.destroy).pack(side="right")
+        sb = ttk.Scrollbar(w)
+        sb.pack(side="right", fill="y")
+        t = tk.Text(w, wrap="word", bg=PANEL, fg=FG, relief="flat", font=("Segoe UI", 10), padx=14, pady=10,
+                    yscrollcommand=sb.set, borderwidth=0)
+        t.pack(fill="both", expand=True)
+        sb.config(command=t.yview)
+        t.insert("1.0", MANUAL)
+        t.configure(state="disabled")
 
     def _settings(self):
         self._dlg = SettingsDialog(self)
@@ -726,6 +844,8 @@ class App(tk.Tk):
             self.ctl.disconnect()
         finally:
             self.cfg.view_min_snr = self._snr_filter()
+            self._save_layout()
+            self.cfg.view_min_quality = self._q_filter()
             self.cfg.view_band = self.f_band.get()
             self.cfg.view_only_new = self.f_new.get()
             self.cfg.save()
@@ -738,8 +858,16 @@ class App(tk.Tk):
         except ValueError:
             return 0.0
 
+    def _q_filter(self):
+        try:
+            return float(self.f_q.get().replace(",", "."))
+        except ValueError:
+            return 0.0
+
     def _passes(self, s):
         if s["snr"] < self._snr_filter():
+            return False
+        if s.get("quality", 100) < self._q_filter():
             return False
         if self.f_band.get() not in ("Tutte", "") and s.get("band") != self.f_band.get():
             return False
@@ -755,13 +883,13 @@ class App(tk.Tk):
 
     def _sort_by(self, col):
         key, rev = self.sort
-        self.sort = (col, not rev if key == col else (col in ("utc", "age", "snr", "wpm")))
+        self.sort = (col, not rev if key == col else (col in ("utc", "age", "snr", "qual", "wpm")))
         self._refresh_spots()
 
     def _spot_values(self, s, now):
         return (time.strftime("%H:%M", time.gmtime(s["time"])), fmt_age(now - s["time"]), s["call"],
                 f"{s['freq_khz']:.1f}", s.get("band") or "", s.get("entity") or "",
-                STATUS_LABEL.get(s.get("status", ""), ""), s["snr"], s["wpm"])
+                STATUS_LABEL.get(s.get("status", ""), ""), s["snr"], s.get("quality", ""), s["wpm"])
 
     def _refresh_spots(self):
         tv, now = self.spot_tv, time.time()

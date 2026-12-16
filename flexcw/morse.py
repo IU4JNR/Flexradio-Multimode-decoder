@@ -28,7 +28,22 @@ class KeyDecoder:
         self.recent = deque(maxlen=20)
         self.letter_done = True
         self.space_done = True
-        self.good = 0.6          # qualita' del keying (0..1)
+        self.good = 0.6          # regolarita' del keying (0..1)
+        self.valid = 0.7         # quota di lettere riconosciute (non '?')
+        self.short = 0.3         # quota di lettere di un solo elemento (E/T): tipico del rumore
+        self.letters = 0         # lettere emesse in totale
+
+    @property
+    def quality(self):
+        """Qualita' complessiva 0..1: keying regolare, lettere valide, poco 'rumore' E/T/I."""
+        pen = max(0.0, self.short - 0.35) * 1.5
+        q = self.good * self.valid * max(0.0, 1.0 - pen)
+        w = self.wpm
+        if w < 8 or w > 45:                  # velocita' implausibile: tipico di rumore
+            q *= 0.6
+        if self.letters < 6:                 # troppo presto per fidarsi
+            q = min(q, 0.5)
+        return max(0.0, min(1.0, q))
 
     @property
     def wpm(self):
@@ -65,7 +80,11 @@ class KeyDecoder:
 
     def _emit_letter(self, out):
         if self.elems:
-            out.append(MORSE.get(self.elems, "?"))
+            ch = MORSE.get(self.elems, "?")
+            out.append(ch)
+            self.letters += 1
+            self.valid = 0.9 * self.valid + 0.1 * (0.0 if ch == "?" else 1.0)
+            self.short = 0.9 * self.short + 0.1 * (1.0 if len(self.elems) == 1 else 0.0)
         self.elems = ""
         self.letter_done = True
 
@@ -91,7 +110,7 @@ class KeyDecoder:
         self.elems += "-" if d >= 2.0 * dot else "."
         if len(self.elems) > 7:
             self.elems = ""
-        ok = abs(d / dot - 1) < 0.5 or abs(d / dot - 3) < 1.0
+        ok = abs(d / dot - 1) < 0.4 or abs(d / dot - 3) < 0.9
         self.good = 0.93 * self.good + 0.07 * (1.0 if ok else 0.0)
         self.letter_done = False
         self.space_done = False
