@@ -1,0 +1,38 @@
+name: Build Windows installer
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: DSP self-test
+        run: python tests/test_dsp.py
+
+      - name: Build app with PyInstaller
+        run: pyinstaller --noconfirm --windowed --name FlexCWSkimmer --collect-submodules flexcw FlexCWSkimmer.py
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build installer
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\FlexCWSkimmer.iss'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FlexCWSkimmer-Setup
+          path: dist/FlexCWSkimmer-Setup-*.exe

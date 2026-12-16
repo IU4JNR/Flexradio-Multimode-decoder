@@ -1,2 +1,64 @@
-# FlexCWSkimmer
-my skimmer project
+# Flex CW Skimmer
+
+Skimmer CW multicanale per radio FlexRadio (SmartSDR API). Riceve lo stream **DAX IQ** del panadapter,
+rileva tutti i segnali CW nella banda coperta (fino a 192 kHz), li decodifica in parallelo e genera spot.
+
+## Cosa fa
+
+- Si collega alla radio via **SmartSDR API** (TCP 4992), con ricerca automatica delle radio in rete.
+- Crea uno stream **DAX IQ** (24/48/96/192 kHz) agganciato al panadapter scelto.
+- Rileva e decodifica fino a 120 segnali CW contemporaneamente, con stima automatica della velocità (WPM).
+- Riconosce i nominativi (con conferma su più ripetizioni / contesto CQ, DE, TEST).
+- Invia gli spot **al panadapter della radio** (`spot add`) e a un **cluster telnet locale** (porta 7300)
+  a cui collegare N1MM+, DXLab, Logger32, Win-Test, ecc.
+- Pulsanti banda (160–10 m) per spostare il panadapter.
+
+## Requisiti
+
+- SmartSDR in esecuzione (o radio raggiungibile in rete) con almeno un panadapter aperto.
+- Windows 10/11 a 64 bit per l'installer.
+
+## Come ottenere l'installer Windows
+
+**Opzione A – sul tuo PC Windows**
+
+1. Installa [Python 3.10+](https://www.python.org/downloads/) (con tkinter) e [Inno Setup 6](https://jrsoftware.org/isdl.php).
+2. Doppio clic su `build.bat`.
+3. L'installer è in `dist\FlexCWSkimmer-Setup-1.0.0.exe`.
+
+**Opzione B – senza Windows, con GitHub**
+
+1. Carica la cartella in un repository GitHub.
+2. Esegui il workflow *Build Windows installer* (Actions → Run workflow, oppure crea un tag `v1.0.0`).
+3. Scarica l'artefatto `FlexCWSkimmer-Setup`.
+
+L'installer crea le voci nel menu Start, la regola del firewall (opzionale) e un disinstallatore.
+
+## Uso
+
+1. Avvia l'app, premi **Cerca** (o scrivi l'IP della radio) e **Connetti**.
+2. In **Impostazioni** inserisci il tuo nominativo.
+3. Scegli la banda: gli spot compaiono nella tabella, nel panadapter e sul cluster telnet.
+4. Nel logger, aggiungi un cluster telnet `localhost:7300`.
+
+Se i segnali risultano specchiati rispetto alla frequenza reale, attiva **Inverti I/Q**.
+
+## Struttura
+
+```
+flexcw/vita.py      parser VITA-49
+flexcw/flexapi.py   client SmartSDR API + ricevitore DAX IQ
+flexcw/dsp.py       rilevamento segnali + decodifica multicanale
+flexcw/morse.py     decodificatore Morse adattivo
+flexcw/spots.py     validazione nominativi + cluster telnet
+flexcw/app.py       controller
+flexcw/gui.py       interfaccia Tk
+tests/test_dsp.py   collaudo con CW sintetico
+installer/          script Inno Setup
+```
+
+## Note
+
+Il motore DSP è collaudato con segnali sintetici (`python tests/test_dsp.py`). Il collegamento alla radio
+usa i comandi SmartSDR API documentati (`stream create type=dax_iq`, `spot add`, ecc.) ma va verificato
+con la tua radio e versione di SmartSDR: in caso di rifiuto, il **Log** mostra la risposta esatta della radio.

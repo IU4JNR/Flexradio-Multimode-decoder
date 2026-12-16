@@ -1,0 +1,107 @@
+"""Collaudo del percorso radio con una radio SmartSDR simulata (TCP + VITA-49 su UDP)."""
+import os
+import socket
+import struct
+import sys
+import threading
+import time
+
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
+
+from flexcw import flexapi
+from flexcw.app import Controller
+from flexcw.config import Config
+from test_dsp import synth
+
+
+def vita_packet(sid, count, iq):
+    payload = iq.astype(np.complex64).view(np.float32).astype(">f4").tobytes()
+    words = 7 + len(payload) // 4
+    w0 = (1 << 28) | (1 << 27) | (1 << 22) | (1 << 20) | ((count & 0xF) << 16) | words
+    hdr = struct.pack(">IIIIIII", w0, sid, 0x001C2D00, 0x534C0000 | 0x00E3, 0, 0, 0)
+    return hdr + payload
+
+
+class FakeRadio:
+    def __init__(self, port):
+        self.srv = socket.socket()
+        self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.srv.bind(("127.0.0.1", port))
+        self.srv.listen(1)
+        self.cmds = []
+        self.udp_port = None
+        self.sid = 0x20000001
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        c, _ = self.srv.accept()
+        c.sendall(b"V1.4.0.0\nH12345678\n")
+        c.sendall(b"S12345678|display pan 0x40000000 center=14.050000 bandwidth=0.192000\n")
+        buf = b""
+        while True:
+            d = c.recv(4096)
+            if not d:
+                return
+            buf += d
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                self._cmd(c, line.decode().strip())
+
+    def _cmd(self, c, line):
+        seq, _, cmd = line[1:].partition("|")
+        self.cmds.append(cmd)
+        msg = ""
+        if cmd.startswith("client udpport"):
+            self.udp_port = int(cmd.split()[-1])
+        if cmd.startswith("stream create"):
+            msg = f"{self.sid:08X}"
+            threading.Thread(target=self._stream, daemon=True).start()
+        c.sendall(f"R{seq}|00000000|{msg}\n".encode())
+
+    def _stream(self):
+        time.sleep(0.2)
+        fs = 192000
+        x = synth(fs, 25, [(-20000, 20, "CQ CQ DE I3ABC I3ABC K ", 1.0)], seed=3)
+        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        n, cnt = 1024, 0
+        t0 = time.time()
+        for i in range(0, len(x) - n, n):
+            u.sendto(vita_packet(self.sid, cnt, x[i:i + n]), ("127.0.0.1", self.udp_port))
+            cnt += 1
+            # ritmo ~ 4x tempo reale per accorciare il test
+            target = t0 + (i + n) / fs / 4
+            dt = target - time.time()
+            if dt > 0:
+                time.sleep(dt)
+
+
+def test_controller_with_fake_radio():
+    port = 49920
+    flexapi.API_PORT = port
+    radio = FakeRadio(port)
+    cfg = Config()
+    cfg.telnet_port = 0
+    cfg.min_spot_snr = 3.0
+    cfg.spot_to_radio = True
+    logs, spots = [], []
+    ctl = Controller(cfg, logs.append, spots.append)
+    ctl.connect("127.0.0.1")
+    t0 = time.time()
+    while not spots and time.time() - t0 < 30:
+        time.sleep(0.2)
+    st = ctl.stats()
+    ctl.disconnect()
+    print("pacchetti:", st, "spot:", spots)
+    assert st["pkts"] > 100, "nessun pacchetto IQ ricevuto"
+    assert spots and spots[0]["call"] == "I3ABC", spots
+    assert abs(spots[0]["freq_khz"] - 14030.0) < 0.6, spots[0]
+    assert any(c.startswith("spot add") for c in radio.cmds), radio.cmds
+    assert any(c.startswith("stream create type=dax_iq") for c in radio.cmds)
+
+
+if __name__ == "__main__":
+    test_controller_with_fake_radio()
+    print("OK")

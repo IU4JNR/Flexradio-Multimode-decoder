@@ -1,0 +1,224 @@
+"""Motore skimmer: banco di filtri FFT -> rilevamento segnali -> decodifica CW multicanale."""
+import threading
+import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
+from .morse import KeyDecoder
+
+FRAME_RATE = 200.0       # frame/s per l'inviluppo (5 ms)
+BLOCK_FRAMES = 20        # frame per blocco (100 ms)
+
+
+class Channel:
+    _next = 1
+
+    def __init__(self, b, t):
+        self.id = Channel._next
+        Channel._next += 1
+        self.bin = b
+        self.freq = 0.0
+        self.hi = 0.0
+        self.noise = 1.0
+        self.snr = 0.0
+        self.created = t
+        self.last_seen = t
+        self.dec = None
+        self.text = ""
+        self.word = ""
+        self.words = []
+        self.votes = {}
+        self.call = ""
+
+    @property
+    def wpm(self):
+        return self.dec.wpm if self.dec else 0.0
+
+
+class SkimmerEngine:
+    def __init__(self, fs, center_hz, cfg, on_word=None):
+        self.fs = int(fs)
+        self.center = float(center_hz)
+        self.cfg = cfg
+        self.on_word = on_word
+        n = int(2 ** round(np.log2(self.fs / 46.875)))
+        self.N = n
+        self.df = self.fs / n
+        self.hop = int(round(self.fs / FRAME_RATE))
+        self.dt = self.hop / self.fs
+        self.F = BLOCK_FRAMES
+        self.need = n + (self.F - 1) * self.hop
+        self.step = self.F * self.hop
+        self.win = np.hanning(n).astype(np.float32)
+        self.norm = float(self.win.sum() ** 2)
+        valid = np.zeros(n, bool)
+        valid[int(0.04 * n):int(0.96 * n)] = True
+        valid[n // 2 - 1:n // 2 + 2] = False         # spike DC
+        self.valid = valid
+        self.lock = threading.RLock()
+        self._plock = threading.Lock()
+        self._pending = []
+        self._pending_n = 0
+        self._evt = threading.Event()
+        self._buf = np.zeros(0, np.complex64)
+        self._run = False
+        self._thr = None
+        self.reset()
+
+    # ---------------------------------------------------------------- stato
+    def reset(self):
+        with self.lock:
+            self.channels = {}
+            self.avg = None
+            self.nf = None
+            self.blk = 0
+            self.clock = 0.0
+
+    def set_center(self, hz):
+        if abs(hz - self.center) > 1.0:
+            self.center = float(hz)
+            self.reset()
+
+    # ---------------------------------------------------------------- input
+    def feed(self, iq):
+        with self._plock:
+            self._pending.append(iq)
+            self._pending_n += len(iq)
+            while self._pending_n > self.fs * 2 and len(self._pending) > 1:   # overrun
+                self._pending_n -= len(self._pending.pop(0))
+        self._evt.set()
+
+    def start(self):
+        self._run = True
+        self._thr = threading.Thread(target=self._worker, daemon=True)
+        self._thr.start()
+
+    def stop(self):
+        self._run = False
+        self._evt.set()
+
+    def _worker(self):
+        while self._run:
+            self._evt.wait(0.2)
+            self._evt.clear()
+            try:
+                self.process_pending()
+            except Exception:      # non fermare mai il thread
+                import traceback
+                traceback.print_exc()
+
+    def process_pending(self):
+        with self._plock:
+            chunks, self._pending, self._pending_n = self._pending, [], 0
+        if chunks:
+            self._buf = np.concatenate([self._buf] + chunks)
+        buf = self._buf
+        pos = 0
+        while len(buf) - pos >= self.need:
+            self._block(buf[pos:pos + self.need])
+            pos += self.step
+        self._buf = buf[pos:].copy()
+
+    # ------------------------------------------------------------------ DSP
+    def _block(self, x):
+        if self.cfg.invert_iq:
+            x = np.conj(x)
+        fr = sliding_window_view(x, self.N)[::self.hop] * self.win
+        X = np.fft.fft(fr, axis=1)
+        P = (X.real ** 2 + X.imag ** 2).astype(np.float32)
+        P = np.fft.fftshift(P, axes=1)
+        with self.lock:
+            self.clock += self.step / self.fs
+            self._update(P)
+
+    def _noise_floor(self, a):
+        w = 129
+        pad = np.pad(a, w // 2, mode="edge")
+        win = sliding_window_view(pad, w)
+        k = int(0.4 * w)
+        return np.partition(win, k, axis=1)[:, k]
+
+    def _update(self, P):
+        avgp = P.mean(axis=0)
+        self.avg = avgp.copy() if self.avg is None else 0.75 * self.avg + 0.25 * avgp
+        self.blk += 1
+        if self.nf is None or self.blk % 5 == 0:
+            nf = self._noise_floor(self.avg)
+            self.nf = nf if self.nf is None else 0.8 * self.nf + 0.2 * nf
+        if self.blk < 8:
+            return
+        if self.blk % 2 == 0:
+            self._detect()
+        self._decode(P)
+
+    def _detect(self):
+        a, nf, N, t = self.avg, np.maximum(self.nf, 1e-20), self.N, self.clock
+        thr = 10 ** (self.cfg.detect_db / 10)
+        mx = np.maximum.reduce([np.roll(a, k) for k in (-2, -1, 1, 2)])
+        cand = np.where((a / nf > thr) & (a >= mx) & self.valid)[0]
+        for b in cand:
+            ch = None
+            for c in self.channels.values():
+                if abs(c.bin - b) <= 2:
+                    ch = c
+                    break
+            if ch is None:
+                if len(self.channels) >= self.cfg.max_channels:
+                    continue
+                ch = Channel(int(b), t)
+                ch.dec = KeyDecoder(self.dt)
+                ch.hi = float(np.sqrt(2.0 * a[b - 1:b + 2].sum()))
+                self.channels[ch.id] = ch
+            elif b != ch.bin and a[b] > 1.2 * a[ch.bin]:
+                ch.bin = int(b)
+            ch.last_seen = t
+            y0, y1, y2 = np.log(a[ch.bin - 1:ch.bin + 2] + 1e-30)
+            den = y0 - 2 * y1 + y2
+            d = 0.0 if den == 0 else float(np.clip(0.5 * (y0 - y2) / den, -0.5, 0.5))
+            ch.freq = self.center + (ch.bin + d - N // 2) * self.df
+        for cid in [i for i, c in self.channels.items()
+                    if t - c.last_seen > self.cfg.channel_timeout]:
+            c = self.channels.pop(cid)
+            if c.word and self.on_word:
+                self.on_word(c, c.word)
+
+    def _decode(self, P):
+        nf = self.nf
+        for ch in list(self.channels.values()):
+            b = ch.bin
+            a = np.sqrt(P[:, b - 1:b + 2].sum(axis=1))
+            top = float(np.partition(a, -3)[-3])
+            ch.hi = 0.4 * ch.hi + 0.6 * top if top > ch.hi else 0.985 * ch.hi + 0.015 * top
+            n = float(np.sqrt(nf[b - 1:b + 2].sum()))
+            ch.noise = n
+            ch.snr = 20 * np.log10(max(ch.hi, 1e-12) / max(n, 1e-12))
+            if ch.hi < 2.0 * n:
+                continue
+            thi = n + 0.5 * (ch.hi - n)
+            tlo = n + 0.35 * (ch.hi - n)
+            txt = ch.dec.feed(a.tolist(), thi, tlo)
+            if txt:
+                self._text(ch, txt)
+
+    def _text(self, ch, txt):
+        ch.text = (ch.text + txt)[-160:]
+        for c in txt:
+            if c == " ":
+                if ch.word:
+                    ch.words = (ch.words + [ch.word])[-12:]
+                    if self.on_word:
+                        self.on_word(ch, ch.word)
+                    ch.word = ""
+            else:
+                ch.word += c
+
+    # ------------------------------------------------------------- snapshot
+    def snapshot(self):
+        with self.lock:
+            if self.avg is None:
+                return None
+            spec = 10 * np.log10(self.avg / self.norm + 1e-20)
+            g = max(1, self.N // 1024)
+            spec = spec[:len(spec) // g * g].reshape(-1, g).max(axis=1)
+            chans = [dict(id=c.id, freq=c.freq, snr=c.snr, wpm=c.wpm, text=c.text[-48:],
+                          call=c.call, good=c.dec.good if c.dec else 0.0)
+                     for c in self.channels.values()]
+        return dict(spec=spec, center=self.center, fs=self.fs, channels=chans)
