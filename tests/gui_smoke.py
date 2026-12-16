@@ -92,6 +92,25 @@ app._expire_spots()
 assert len(app.spots_all) == n0 - 1, "max spot life non applicato"
 assert not any(s["call"] == "JA9OUT" for s in app.spots_all), "spot fuori bandplan!"
 print("spot:", [(s["call"], s["freq_khz"], s["entity"], s["status"]) for s in app.spots_all])
+# finestra di decodifica flottante: tasto destro sul panadapter vicino a I3ABC (14010 kHz)
+from flexcw.gui import highlight_calls
+t = "CQ CQ DE I3ABC K DL1XYZ DE I3ABC KN"
+r, g = highlight_calls(t)
+assert [t[a:b] for a, b in r] == ["I3ABC", "I3ABC"] and [t[a:b] for a, b in g] == ["DL1XYZ"], (r, g)
+cx = app.view._x(14_010_000.0) if hasattr(app.view, "_x") else 100
+app.view.spec.event_generate("<Button-3>", x=int(cx), y=60)
+for i in range(30):
+    app.update(); time.sleep(0.05)
+assert len(app.decoders) == 1, "finestra di decodifica non aperta"
+dw = app.decoders[0]
+subprocess.run(["import", "-window", "root", out.rsplit(".", 1)[0] + "_dec.png"], check=False)
+print("decoder:", repr(dw.text_all[-80:]), dw.txt.get("1.0", "end").strip()[-40:])
+assert dw.text_all.strip(), "la finestra non mostra testo"
+dw.geometry("600x300+100+100"); app.update()
+assert dw.winfo_width() >= 500
+app.view.spec.event_generate("<Button-3>", x=int(cx), y=60); app.update()
+assert len(app.decoders) == 1                    # stesso canale: non duplica
+dw.close()
 app._clear_spots(); app.update()
 assert not app.spots_all and not app.ctl.spots.seen and not app.spot_tv.get_children()
 print("log:", app.log.get("1.0", "end").strip().splitlines()[-6:])

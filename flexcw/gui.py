@@ -1,5 +1,6 @@
 """Interfaccia Tk: tema scuro, spettro + waterfall, spot DX con filtri, sintonia con doppio clic."""
 import queue
+import re
 import threading
 import time
 import tkinter as tk
@@ -13,6 +14,7 @@ from .bands import (BAND_ORDER, MODES, MODE_LABELS, default_plan, clean_plan, de
 from .config import Config
 from .dxcc import Dxcc
 from .flexapi import discover
+from .spots import CALL_RE
 from .logbook import WorkedDB, export_csv, export_adif, NEW_DXCC, NEW_BAND, WORKED, STATUS_LABEL
 
 REFRESH_MS = 200
@@ -136,6 +138,7 @@ class SpectrumView(ttk.Frame):
         for cv in (self.spec, self.wf):
             cv.bind("<Double-Button-1>", self._dbl)
             cv.bind("<Motion>", self._motion)
+            cv.bind("<Button-3>", self._ctx)
         self.lo_db, self.hi_db = -110.0, -70.0
         self.key = None
         self.win = (0.0, 1.0)
@@ -172,6 +175,13 @@ class SpectrumView(ttk.Frame):
     def _motion(self, ev):
         if self.key:
             self.on_motion(self._freq_at(ev.x) / 1000.0)
+
+    on_context = None
+
+    def _ctx(self, ev):
+        """Tasto destro: apre la finestra di decodifica del segnale sotto il cursore."""
+        if self.key and self.on_context:
+            self.on_context(self._freq_at(ev.x))
 
     def show_message(self, text):
         self.msg = text
@@ -301,6 +311,142 @@ class SpectrumView(ttk.Frame):
         if snap["ranges"] is not None and not snap["ranges"]:
             cv.create_text(W / 2, H / 2, text="Fuori bandplan: nessuna decodifica", fill=WARN,
                            font=("Segoe UI", 12))
+
+
+# ============================================== finestra di decodifica flottante
+DEC_BG, DEC_FG = "#000000", "#ffffff"
+CALLER, CORRESP = "#ff3b30", "#34c759"      # chiamante = rosso, corrispondente = verde
+SKIP_CALLS = {"CQ", "DE", "TEST", "QRZ", "K", "KN", "AR", "SK", "BK", "R", "RST", "TU", "73"}
+
+
+def highlight_calls(text):
+    """Individua i nominativi: dopo 'DE' = chiamante (rosso), prima di 'DE' = corrispondente (verde)."""
+    toks = [(m.start(), m.end(), m.group()) for m in re.finditer(r"\S+", text)]
+    red, green = [], []
+    is_call = lambda w: bool(CALL_RE.match(w.strip(".,?="))) and w.strip(".,?=") not in SKIP_CALLS
+    for i, (a, b, w) in enumerate(toks):
+        if w != "DE":
+            continue
+        if i + 1 < len(toks) and is_call(toks[i + 1][2]):
+            red.append(toks[i + 1][:2])
+        if i > 0 and is_call(toks[i - 1][2]):
+            green.append(toks[i - 1][:2])
+    return red, green
+
+
+class DecoderWindow(tk.Toplevel):
+    """Finestra mobile e ridimensionabile con il testo CW di un canale: sfondo nero, testo bianco,
+    nominativo del chiamante in rosso e del corrispondente in verde."""
+
+    def __init__(self, app, ch, x, y):
+        super().__init__(app)
+        self.app = app
+        self.chan_id, self.freq = ch["id"], ch["freq"]
+        self.alive = True
+        self.text_all = ""
+        self.last_n = ch["rawn"]
+        self.lost = False
+        self.title(f"CW {ch['freq'] / 1000:.2f} kHz")
+        self.configure(bg=DEC_BG)
+        self.geometry(f"460x240+{app.winfo_rootx() + x}+{app.winfo_rooty() + y}")
+        self.minsize(220, 100)
+        self.resizable(True, True)
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        top = tk.Frame(self, bg="#111111")
+        top.pack(fill="x")
+        self.info = tk.Label(top, text="", bg="#111111", fg="#aaaaaa", font=("Consolas", 9), anchor="w")
+        self.info.pack(side="left", padx=6, pady=2)
+        self.top_v = tk.BooleanVar(value=True)
+        tk.Checkbutton(top, text="In primo piano", variable=self.top_v, command=self._topmost, bg="#111111",
+                       fg="#aaaaaa", selectcolor="#111111", activebackground="#111111",
+                       activeforeground="#ffffff", bd=0, highlightthickness=0).pack(side="right", padx=4)
+        tk.Button(top, text="Pulisci", command=self.clear, bg="#222222", fg="#dddddd", relief="flat",
+                  bd=0, padx=8).pack(side="right", padx=2)
+        tk.Button(top, text="Sintonizza", command=self.tune, bg="#222222", fg="#dddddd", relief="flat",
+                  bd=0, padx=8).pack(side="right", padx=2)
+        self.info.pack_forget()
+        self.info.pack(side="left", padx=6, pady=2)      # dopo i pulsanti: e' il testo a venire tagliato
+        fr = tk.Frame(self, bg=DEC_BG)
+        fr.pack(fill="both", expand=True)
+        sb = tk.Scrollbar(fr)
+        sb.pack(side="right", fill="y")
+        self.txt = tk.Text(fr, wrap="word", bg=DEC_BG, fg=DEC_FG, insertbackground=DEC_FG, relief="flat",
+                           font=("Consolas", 13), padx=8, pady=6, yscrollcommand=sb.set, borderwidth=0,
+                           state="disabled")
+        self.txt.pack(fill="both", expand=True)
+        sb.config(command=self.txt.yview)
+        self.txt.tag_configure("caller", foreground=CALLER, font=("Consolas", 13, "bold"))
+        self.txt.tag_configure("corr", foreground=CORRESP, font=("Consolas", 13, "bold"))
+        leg = tk.Frame(self, bg="#111111")
+        leg.pack(fill="x")
+        tk.Label(leg, text="■ chiamante", bg="#111111", fg=CALLER, font=("Consolas", 8)).pack(side="left", padx=6)
+        tk.Label(leg, text="■ corrispondente", bg="#111111", fg=CORRESP, font=("Consolas", 8)).pack(side="left")
+        self._topmost()
+        self.text_all = ch["raw"].strip() + " " if ch["raw"] else ""
+        self._render()
+
+    def _topmost(self):
+        try:
+            self.attributes("-topmost", bool(self.top_v.get()))
+        except tk.TclError:
+            pass
+
+    def close(self):
+        self.alive = False
+        self.destroy()
+
+    def clear(self):
+        self.text_all = ""
+        self._render()
+
+    def tune(self):
+        self.app._tune(self.freq / 1000.0)
+
+    def _render(self):
+        t = self.text_all[-20000:]
+        self.text_all = t
+        at_end = self.txt.yview()[1] > 0.98
+        self.txt.configure(state="normal")
+        self.txt.delete("1.0", "end")
+        self.txt.insert("1.0", t)
+        red, green = highlight_calls(t)
+        for tag, spans in (("caller", red), ("corr", green)):
+            for a, b in spans:
+                self.txt.tag_add(tag, f"1.0+{a}c", f"1.0+{b}c")
+        self.txt.configure(state="disabled")
+        if at_end:
+            self.txt.see("end")
+
+    def refresh(self, snap):
+        if not self.alive:
+            return
+        ch = None
+        if snap:
+            for c in snap["channels"]:
+                if c["id"] == self.chan_id:
+                    ch = c
+                    break
+            if ch is None:                       # canale scaduto: si riaggancia a uno vicino (stessa stazione)
+                near = [c for c in snap["channels"] if abs(c["freq"] - self.freq) < 200.0]
+                if near:
+                    ch = min(near, key=lambda c: abs(c["freq"] - self.freq))
+                    self.chan_id, self.last_n = ch["id"], ch["rawn"]
+                    self.text_all += "\n"
+        if ch is None:
+            if not self.lost:
+                self.lost = True
+                self.info.configure(text=f"{self.freq / 1000:.2f} kHz · segnale assente")
+            return
+        self.lost = False
+        self.freq = ch["freq"]
+        new = ch["rawn"] - self.last_n
+        if new > 0:
+            self.text_all += ch["raw"][-new:] if new <= len(ch["raw"]) else ch["raw"]
+            self.last_n = ch["rawn"]
+            self._render()
+        self.title(f"CW {ch['freq'] / 1000:.2f} kHz" + (f" · {ch['call']}" if ch["call"] else ""))
+        self.info.configure(text=f"{ch['freq'] / 1000:.2f} kHz · {ch['wpm']:.0f} WPM · "
+                                 f"{ch['snr']:.0f} dB · Q {ch['good'] * 100:.0f}%")
 
 
 # =============================================================== impostazioni
@@ -538,6 +684,8 @@ class App(tk.Tk):
         self.ctl = Controller(self.cfg, lambda m: self.q.put(("log", m)),
                               lambda s: self.q.put(("spot", s)), self.dxcc, self.worked)
         self.spots_all = []
+        self._snap = None
+        self.decoders = []
         self.iid_spot = {}
         self.sort = ("utc", True)
         self._busy = False
@@ -600,6 +748,7 @@ class App(tk.Tk):
                                       bg="#2a3340", borderwidth=0)
         self.main_pw.pack(fill="both", expand=True, padx=10, pady=(4, 0))
         self.view = SpectrumView(self.main_pw, self._tune, self._motion)
+        self.view.on_context = self.open_decoder_at
         self.bottom = ttk.Frame(self.main_pw)
         self.main_pw.add(self.view, minsize=60, stretch="always")
         self.main_pw.add(self.bottom, minsize=120, stretch="always")
@@ -657,6 +806,7 @@ class App(tk.Tk):
         self.spot_tv.bind("<Button-3>", self._spot_menu)
         self.menu = tk.Menu(self, tearoff=0, bg=PANEL2, fg=FG)
         self.menu.add_command(label="Sintonizza", command=self._menu_tune)
+        self.menu.add_command(label="Finestra di decodifica", command=self._menu_decoder)
         self.menu.add_command(label="Copia nominativo", command=self._menu_copy)
         self._menu_spot = None
 
@@ -671,6 +821,7 @@ class App(tk.Tk):
             self.ch_tv.column(c, width=w, anchor=a, stretch=(c == "text"))
         self.ch_tv.pack(fill="both", expand=True)
         self.ch_tv.bind("<Double-Button-1>", self._ch_dbl)
+        self.ch_tv.bind("<Button-3>", self._ch_ctx)
 
         tab3 = ttk.Frame(nb)
         nb.add(tab3, text="Log")
@@ -846,6 +997,8 @@ class App(tk.Tk):
         finally:
             self.cfg.view_min_snr = self._snr_filter()
             self._save_layout()
+            for w in list(self.decoders):
+                w.close()
             self.cfg.view_min_quality = self._q_filter()
             self.cfg.view_band = self.f_band.get()
             self.cfg.view_only_new = self.f_new.get()
@@ -937,6 +1090,36 @@ class App(tk.Tk):
             self.spot_tv.selection_set(iid)
             self._menu_spot = self.iid_spot.get(iid)
             self.menu.tk_popup(ev.x_root, ev.y_root)
+
+    def _menu_decoder(self):
+        if self._menu_spot:
+            self.open_decoder_at(self._menu_spot["freq_khz"] * 1000.0)
+
+    def _ch_ctx(self, ev):
+        iid = self.ch_tv.identify_row(ev.y)
+        if iid:
+            try:
+                self.open_decoder_at(float(self.ch_tv.set(iid, "freq")) * 1000.0)
+            except ValueError:
+                pass
+
+    # ------------------------------------------- finestre di decodifica flottanti
+    def open_decoder_at(self, freq_hz):
+        snap = self._snap
+        if not snap or not snap["channels"]:
+            self._log("Finestra di decodifica: nessun segnale CW attivo")
+            return
+        ch = min(snap["channels"], key=lambda c: abs(c["freq"] - freq_hz))
+        if abs(ch["freq"] - freq_hz) > 400.0:
+            self._log(f"Finestra di decodifica: nessun segnale entro 400 Hz da {freq_hz / 1000:.2f} kHz")
+            return
+        for w in self.decoders:
+            if w.alive and w.chan_id == ch["id"]:
+                w.lift()
+                return
+        n = len(self.decoders)
+        self.decoders.append(DecoderWindow(self, ch, 40 + 28 * (n % 8), 120 + 28 * (n % 8)))
+        self.decoders = [w for w in self.decoders if w.alive]
 
     def _menu_tune(self):
         if self._menu_spot:
@@ -1070,9 +1253,15 @@ class App(tk.Tk):
         except queue.Empty:
             pass
 
+        for w in list(self.decoders):
+            if w.alive:
+                w.refresh(self._snap)
+            else:
+                self.decoders.remove(w)
         eng = self.ctl.engine if self.ctl.connected else None
         if eng:
             snap = eng.snapshot()
+            self._snap = snap
             if snap:
                 self.view.update(snap, eng.drain_rows())
                 self._fill_channels(snap)

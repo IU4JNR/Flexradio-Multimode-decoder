@@ -26,6 +26,8 @@ class Channel:
         self.text = ""
         self.word = ""
         self.words = []
+        self.raw = ""            # testo grezzo (anche '?'), per le finestre di decodifica
+        self.rawn = 0            # caratteri grezzi emessi in totale
         self.votes = {}
         self.call = ""
 
@@ -262,6 +264,8 @@ class SkimmerEngine:
     def _text(self, ch, txt):
         # caratteri spuri: se il canale sembra rumore (qualita' bassa) il testo non viene mostrato
         # ne' usato per gli spot; i contatori continuano ad aggiornarsi
+        ch.raw = (ch.raw + txt)[-4000:]
+        ch.rawn += len(txt)
         qmin = getattr(self.cfg, "min_quality", 0.0)
         if ch.dec.letters >= 10 and ch.dec.quality < 0.6 * qmin:
             self.ignored[ch.bin] = self.clock + 30.0       # blocca il rumore per 30 s
@@ -296,7 +300,8 @@ class SkimmerEngine:
                 return None
             spec = (10 * np.log10(self.avg / self.norm + 1e-20)).astype(np.float32)
             chans = [dict(id=c.id, freq=c.freq, snr=c.snr, wpm=c.wpm, text=c.text[-48:],
-                          call=c.call, good=c.dec.quality if c.dec else 0.0)
+                          call=c.call, good=c.dec.quality if c.dec else 0.0,
+                          raw=c.raw[-1500:], rawn=c.rawn)
                      for c in self.channels.values()]
             ranges = None if self.ranges is None else list(self.ranges)
         return dict(spec=spec, center=self.center, fs=self.fs, N=self.N, df=self.df,

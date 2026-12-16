@@ -27,6 +27,15 @@ Paese, SNR, velocita'). Usa l'API SmartSDR (porta TCP 4992) e lo stream DAX IQ.
   con il testo ricevuto.
 - "Log": messaggi di servizio e diagnostica (utile se qualcosa non funziona).
 
+2b. FINESTRE DI DECODIFICA FLOTTANTI
+------------------------------------
+Tasto destro su un segnale nel panadapter o nel waterfall (oppure su uno spot / un canale
+nelle tabelle) apre una finestra col testo CW di quel segnale in tempo reale: sfondo nero,
+testo bianco, nominativo del CHIAMANTE in ROSSO (quello dopo "DE") e del CORRISPONDENTE
+in VERDE (quello prima di "DE"). La finestra si sposta e si ridimensiona liberamente;
+se ne possono aprire quante si vuole. Pulsanti: Sintonizza, Pulisci, "In primo piano".
+Se il segnale sparisce la finestra mantiene il testo e si riaggancia se riappare entro 200 Hz.
+
 3. FINESTRE REGOLABILI
 ----------------------
 - Trascina le barre di separazione tra panadapter, waterfall e tabelle per cambiare
