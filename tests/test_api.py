@@ -17,11 +17,11 @@ from flexcw.config import Config
 from test_dsp import synth
 
 
-def vita_packet(sid, count, iq):
+def vita_packet(sid, count, iq, cc=0x02E6):
     payload = iq.astype(np.complex64).view(np.float32).astype(">f4").tobytes()
     words = 7 + len(payload) // 4
     w0 = (1 << 28) | (1 << 27) | (1 << 22) | (1 << 20) | ((count & 0xF) << 16) | words
-    hdr = struct.pack(">IIIIIII", w0, sid, 0x001C2D00, 0x534C0000 | 0x00E3, 0, 0, 0)
+    hdr = struct.pack(">IIIIIII", w0, sid, 0x001C2D00, 0x534C0000 | cc, 0, 0, 0)
     return hdr + payload
 
 
@@ -73,6 +73,11 @@ class FakeRadio:
         fs = 192000
         x = synth(fs, 25, [(-20000, 20, "CQ CQ DE I3ABC I3ABC K ", 1.0)], seed=3)
         u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        # transitorio iniziale come sulla radio vera: pacchetti a 48 kHz con valori spuri
+        rng = np.random.default_rng(0)
+        for k in range(150):
+            junk = (rng.normal(size=512) * 6 + 1j * rng.normal(size=512) * 6).astype(np.complex64)
+            u.sendto(vita_packet(self.sid, k, junk, cc=0x02E4), ("127.0.0.1", self.udp_port))
         n, cnt = 1024, 0
         t0 = time.time()
         for i in range(0, len(x) - n, n):
@@ -95,6 +100,7 @@ def test_controller_with_fake_radio():
     cfg.spot_to_radio = True
     logs, spots = [], []
     ctl = Controller(cfg, logs.append, spots.append)
+    ctl.warmup = 1.0
     ctl.connect("127.0.0.1")
     t0 = time.time()
     while not spots and time.time() - t0 < 30:

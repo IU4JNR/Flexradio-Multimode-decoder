@@ -142,7 +142,11 @@ class SkimmerEngine:
         self.blk += 1
         if self.nf is None or self.blk % 5 == 0:
             nf = self._noise_floor(self.avg)
-            self.nf = nf if self.nf is None else 0.8 * self.nf + 0.2 * nf
+            if self.nf is None:
+                self.nf = nf
+            else:
+                # sale lentamente, ma se la stima e' molto troppo alta (transitorio) scende subito
+                self.nf = np.where(self.nf > 4.0 * nf, nf, 0.8 * self.nf + 0.2 * nf)
         if self.blk < 8:
             return
         if self.blk % 2 == 0:

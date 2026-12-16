@@ -167,8 +167,13 @@ class FlexRadio:
 class IQReceiver:
     """Riceve pacchetti VITA-49 DAX IQ (float32 big-endian, I/Q interleaved)."""
 
-    def __init__(self, on_samples, port=0):
+    def __init__(self, on_samples, port=0, warmup=3.0):
         self.on_samples = on_samples
+        self.warmup = warmup            # secondi iniziali scartati (transitorio all'avvio dello stream)
+        self.t_start = time.time()
+        self.cc_lock = None             # class code del flusso stabile
+        self.warm_dropped = 0
+        self.wrong_cc = 0
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
         self.sock.bind(("0.0.0.0", port))
@@ -190,6 +195,7 @@ class IQReceiver:
 
     def start(self):
         self._run = True
+        self.t_start = time.time()
         threading.Thread(target=self._loop, daemon=True).start()
 
     def stop(self):
@@ -215,6 +221,17 @@ class IQReceiver:
                 self.unmatched += 1
                 self.seen[sid] = self.seen.get(sid, 0) + 1
                 continue
+            if time.time() - self.t_start < self.warmup:
+                self.warm_dropped += 1
+                self._last = None
+                continue
+            if cc is not None:
+                if self.cc_lock is None:
+                    self.cc_lock = cc
+                elif cc != self.cc_lock:        # pacchetti di un altro rate/tipo: scarta
+                    self.wrong_cc += 1
+                    self._last = None
+                    continue
             self.pkts += 1
             if self._last is not None and cnt != (self._last + 1) & 0xF:
                 self.lost += (cnt - self._last - 1) & 0xF
