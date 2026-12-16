@@ -4,12 +4,22 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag della release a cui allegare il Setup.exe (es. v1.0.0). Vuoto = solo artefatto."
+        required: false
+        default: "v1.0.0"
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: actions/setup-python@v5
         with:
@@ -36,3 +46,15 @@ jobs:
         with:
           name: FlexCWSkimmer-Setup
           path: dist/FlexCWSkimmer-Setup-*.exe
+
+      - name: Attach installer to the release
+        if: ${{ inputs.tag != '' || startsWith(github.ref, 'refs/tags/') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $f = Get-ChildItem dist/FlexCWSkimmer-Setup-*.exe | Select-Object -First 1
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -ne 0) { gh release create $env:TAG --title $env:TAG --notes "Flex CW Skimmer $env:TAG - installer per Windows 10/11 (x64)" }
+          gh release upload $env:TAG $f.FullName --clobber
