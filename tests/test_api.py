@@ -27,7 +27,7 @@ def vita_packet(sid, count, iq, cc=0x02E6, little=False):
 
 
 class FakeRadio:
-    def __init__(self, port, little=False):
+    def __init__(self, port, little=False, stations=None, secs=40):
         self.little = little
         self.srv = socket.socket()
         self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -37,7 +37,7 @@ class FakeRadio:
         self.udp_port = None
         self.sid = 0x20000001
         # il segnale si prepara prima, cosi' i pacchetti spuri iniziali partono subito come sulla radio vera
-        x = synth(192000, 40, [(-20000, 20, "CQ CQ DE I3ABC I3ABC K ", 1.0)], seed=3)
+        x = synth(192000, secs, stations or [(-20000, 20, "CQ CQ DE I3ABC I3ABC K ", 1.0)], seed=3)
         if little:      # come il 6600: ampiezze grandi, interi multipli di 16
             x = (np.round(x.view(np.float32) * 1500 / 16) * 16).astype(np.float32).view(np.complex64)
         self.x = x
@@ -74,6 +74,8 @@ class FakeRadio:
             msg = f"{self.sid:08X}"
             threading.Thread(target=self._stream, daemon=True).start()
         c.sendall(f"R{seq}|00000000|{msg}\n".encode())
+        if cmd == "sub slice all":
+            c.sendall(b"S12345678|slice 0 in_use=1 RF_frequency=14.030000 active=1 pan=0x40000000\n")
 
     def _stream(self):
         time.sleep(0.2)

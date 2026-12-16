@@ -56,6 +56,8 @@ class FlexRadio:
         self.local_ip = None
         self.pans = {}              # "0x40000000" -> dict
         self.streams = {}           # "0x20000000" -> dict (status stream)
+        self.slices = {}            # "0" -> dict (status slice)
+        self.on_slice = None        # callback()
         self.on_pan = None          # callback(pan_id, dict)
         self._pending = {}
         self._lock = threading.Lock()
@@ -141,6 +143,16 @@ class FlexRadio:
             self.log("Radio: " + rest.partition("|")[2])
 
     def _status(self, body):
+        if body.startswith("slice "):
+            tok = body[6:].split()
+            if tok:
+                if "removed" in tok:
+                    self.slices.pop(tok[0], None)
+                else:
+                    self.slices.setdefault(tok[0], {}).update(_kv(tok[1:]))
+                if self.on_slice:
+                    self.on_slice()
+            return
         if body.startswith("stream "):
             tok = body[7:].split()
             if tok:

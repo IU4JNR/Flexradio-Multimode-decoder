@@ -1,5 +1,6 @@
 """Motore skimmer: banco di filtri FFT -> rilevamento segnali -> decodifica CW multicanale."""
 import threading
+from collections import deque
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 from .morse import KeyDecoder
@@ -49,11 +50,12 @@ class SkimmerEngine:
         self.step = self.F * self.hop
         self.win = np.hanning(n).astype(np.float32)
         self.norm = float(self.win.sum() ** 2)
-        valid = np.zeros(n, bool)
-        valid[int(0.04 * n):int(0.96 * n)] = True
-        valid[n // 2 - 1:n // 2 + 2] = False         # spike DC
-        self.valid = valid
         self.lock = threading.RLock()
+        self.ranges = None              # [(da_Hz, a_Hz)] finestre di decodifica; None = tutto
+        self.rows = deque(maxlen=200)   # righe di spettro (dB) per il waterfall
+        self.valid = np.zeros(n, bool)
+        self.channels = {}
+        self._rebuild_valid()
         self._plock = threading.Lock()
         self._pending = []
         self._pending_n = 0
@@ -72,6 +74,28 @@ class SkimmerEngine:
             self.blk = 0
             self.clock = 0.0
 
+    def _rebuild_valid(self):
+        """Bin in cui si puo' decodificare: dentro le finestre, lontano da bordi e spike DC."""
+        n = self.N
+        f = self.center + (np.arange(n) - n // 2) * self.df
+        if self.ranges is None:
+            v = np.ones(n, bool)
+        else:
+            v = np.zeros(n, bool)
+            for lo, hi in self.ranges:
+                v |= (f >= lo) & (f <= hi)
+        v[:int(0.04 * n)] = False
+        v[int(0.96 * n):] = False
+        v[n // 2 - 1:n // 2 + 2] = False         # spike DC
+        with self.lock:
+            self.valid = v
+            for cid in [i for i, c in self.channels.items() if not v[c.bin]]:
+                self.channels.pop(cid)           # fuori dalle finestre: via
+
+    def set_ranges(self, ranges):
+        self.ranges = None if ranges is None else [(float(a), float(b)) for a, b in ranges]
+        self._rebuild_valid()
+
     def flush(self):
         """Scarta campioni in coda e stato (es. cambio di rate del flusso)."""
         with self._plock:
@@ -79,10 +103,25 @@ class SkimmerEngine:
         self._buf = np.zeros(0, np.complex64)
         self.reset()
 
-    def set_center(self, hz):
-        if abs(hz - self.center) > 1.0:
+    def set_center(self, hz, ranges="keep"):
+        changed = abs(hz - self.center) > 1.0
+        if changed:
             self.center = float(hz)
             self.reset()
+            self.rows.clear()
+        if ranges != "keep":
+            self.ranges = None if ranges is None else [(float(a), float(b)) for a, b in ranges]
+        if changed or ranges != "keep":
+            self._rebuild_valid()
+
+    def drain_rows(self):
+        """Righe di spettro (dB, piena risoluzione) accumulate dall'ultima chiamata."""
+        out = []
+        while True:
+            try:
+                out.append(self.rows.popleft())
+            except IndexError:
+                return out
 
     # ---------------------------------------------------------------- input
     def feed(self, iq):
@@ -147,6 +186,8 @@ class SkimmerEngine:
         avgp = P.mean(axis=0)
         self.avg = avgp.copy() if self.avg is None else 0.75 * self.avg + 0.25 * avgp
         self.blk += 1
+        if self.blk % 2 == 0:
+            self.rows.append((10 * np.log10(self.avg / self.norm + 1e-20)).astype(np.float32))
         if self.nf is None or self.blk % 5 == 0:
             nf = self._noise_floor(self.avg)
             if self.nf is None:
@@ -234,10 +275,10 @@ class SkimmerEngine:
         with self.lock:
             if self.avg is None:
                 return None
-            spec = 10 * np.log10(self.avg / self.norm + 1e-20)
-            g = max(1, self.N // 1024)
-            spec = spec[:len(spec) // g * g].reshape(-1, g).max(axis=1)
+            spec = (10 * np.log10(self.avg / self.norm + 1e-20)).astype(np.float32)
             chans = [dict(id=c.id, freq=c.freq, snr=c.snr, wpm=c.wpm, text=c.text[-48:],
                           call=c.call, good=c.dec.good if c.dec else 0.0)
                      for c in self.channels.values()]
-        return dict(spec=spec, center=self.center, fs=self.fs, channels=chans)
+            ranges = None if self.ranges is None else list(self.ranges)
+        return dict(spec=spec, center=self.center, fs=self.fs, N=self.N, df=self.df,
+                    ranges=ranges, channels=chans)

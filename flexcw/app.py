@@ -1,24 +1,27 @@
 """Controller: collega radio -> motore DSP -> spot (radio, cluster telnet, GUI)."""
 import threading
 import time
+from .bands import BAND_ORDER, decode_ranges, describe_ranges, pan_center_for
+from .dxcc import Dxcc
 from .flexapi import FlexRadio, IQReceiver
 from .dsp import SkimmerEngine
+from .logbook import WorkedDB
 from .spots import SpotManager, ClusterServer
 
-# centro (MHz) della finestra CW/digitale di ogni banda (coperta da 192 kHz di IQ)
-BANDS = {
-    "160m": 1.820, "80m": 3.550, "40m": 7.050, "30m": 10.125, "20m": 14.050,
-    "17m": 18.089, "15m": 21.075, "12m": 24.910, "10m": 28.075,
-}
+BANDS = {b: None for b in BAND_ORDER}      # elenco bande per la GUI
 
 
 class Controller:
-    def __init__(self, cfg, log, on_spot):
+    def __init__(self, cfg, log, on_spot, dxcc=None, worked=None):
         self.cfg, self.log, self.on_spot = cfg, log, on_spot
+        self.dxcc = dxcc if dxcc is not None else Dxcc()
+        self.worked = worked if worked is not None else WorkedDB(path=None)
+        self.range_note = ""
+        self.ranges = []
         self.radio = self.rx = self.engine = self.cluster = None
         self.pan_id = None
         self.stream_id = None
-        self.spots = SpotManager(cfg, self._spot)
+        self.spots = SpotManager(cfg, self._spot, self.dxcc, self.worked)
         self.n_spots = 0
         self.warmup = 3.0
 
@@ -32,11 +35,13 @@ class Controller:
         self.disconnect()
         radio = FlexRadio(ip, log)
         radio.on_pan = self._on_pan
+        radio.on_slice = self._on_slice
         radio.connect()
         self.radio = radio
         log(f"Connesso a {ip} (SmartSDR API v{radio.version})")
         radio.command("client program FlexCWSkimmer")
         radio.command("sub pan all")
+        radio.command("sub slice all")
         self._wait_pans(3.0)
         if not radio.pans:
             log("Nessun panadapter: provo a crearne uno")
@@ -54,6 +59,7 @@ class Controller:
         fs = int(cfg.rate)
 
         self.engine = SkimmerEngine(fs, center, cfg, self.spots.on_word)
+        self.update_ranges()
         self.engine.start()
         rx = IQReceiver(self._on_iq, warmup=self.warmup, endian=cfg.iq_endian)
         rx.on_restart = lambda: self.engine and self.engine.flush()
@@ -194,18 +200,81 @@ class Controller:
     def _on_pan(self, pid, d):
         if pid == self.pan_id and self.engine and "center" in d:
             try:
-                self.engine.set_center(float(d["center"]) * 1e6)
+                self.engine.center_pending = float(d["center"]) * 1e6
             except ValueError:
-                pass
+                return
+            self.update_ranges()
 
-    def go_band(self, name):
-        if not self.connected or name not in BANDS:
+    def _on_slice(self):
+        if self.cfg.decode_mode == "slice":
+            self.update_ranges()
+
+    # --------------------------------------------------- finestre di decodifica
+    def slice_freqs_hz(self):
+        """Frequenze (Hz) degli slice sul nostro panadapter; se ce ne sono di attivi, solo quelli."""
+        if not self.radio:
+            return []
+        act, allf = [], []
+        for d in list(self.radio.slices.values()):
+            if d.get("in_use") == "0" or "RF_frequency" not in d:
+                continue
+            if self.pan_id and d.get("pan") not in (None, self.pan_id):
+                continue
+            try:
+                f = float(d["RF_frequency"]) * 1e6
+            except ValueError:
+                continue
+            allf.append(f)
+            if d.get("active") == "1":
+                act.append(f)
+        return act or allf
+
+    def update_ranges(self):
+        """Ricalcola le finestre di decodifica (sempre dentro il bandplan) e le applica al motore."""
+        eng = self.engine
+        if not eng:
             return
+        center = getattr(eng, "center_pending", eng.center)
+        ranges, note = decode_ranges(self.cfg, center, eng.fs, self.slice_freqs_hz())
+        changed = ranges != self.ranges or abs(center - eng.center) > 1.0
+        eng.center_pending = center
+        eng.set_center(center, ranges)
+        self.ranges, self.range_note = ranges, note
+        if changed:
+            self.log("Decodifica: " + describe_ranges(ranges) + (f" ({note})" if note else ""))
+
+    def apply_config(self):
+        """Da chiamare dopo aver cambiato le impostazioni di bandplan/decodifica."""
+        self.update_ranges()
+
+    # ------------------------------------------------------------ azioni radio
+    def go_band(self, name):
+        if not self.connected or name not in self.cfg.bandplan:
+            return
+        center = pan_center_for(name, self.cfg.bandplan, self.cfg.rate)
         bw = self.cfg.rate / 1e6
         for kind in ("pan", "panafall"):
-            st, _ = self._cmd(f"display {kind} set {self.pan_id} center={BANDS[name]:.6f} bandwidth={bw:.6f}")
+            st, _ = self._cmd(f"display {kind} set {self.pan_id} center={center / 1e6:.6f} bandwidth={bw:.6f}")
             if st == 0:
                 return
+
+    def tune(self, freq_khz):
+        """Sintonizza uno slice sulla frequenza (kHz), solo se dentro il bandplan."""
+        from .bands import in_plan
+        if not self.connected:
+            return False
+        if not in_plan(freq_khz, self.cfg.bandplan):
+            self.log(f"Sintonia rifiutata: {freq_khz:.1f} kHz e' fuori dal bandplan")
+            return False
+        cands = [(i, d) for i, d in self.radio.slices.items()
+                 if d.get("in_use") != "0" and (not self.pan_id or d.get("pan") in (None, self.pan_id))]
+        if not cands:
+            self.log("Nessuno slice disponibile da sintonizzare: apri uno slice in AetherSDR/SmartSDR")
+            return False
+        cands.sort(key=lambda x: x[1].get("active") != "1")      # prima lo slice attivo
+        idx = cands[0][0]
+        st, _ = self._cmd(f"slice tune {idx} {freq_khz / 1000.0:.6f}")
+        return st == 0
 
     def _spot(self, sp):
         self.n_spots += 1

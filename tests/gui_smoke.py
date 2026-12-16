@@ -1,0 +1,72 @@
+"""Prova manuale della GUI con una radio simulata (serve un display: xvfb-run su Linux).
+
+Uso: xvfb-run -a -s "-screen 0 1400x1000x24" python tests/gui_smoke.py [screenshot.png]
+"""
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
+os.environ["APPDATA"] = tempfile.mkdtemp()
+
+from flexcw import flexapi
+from test_api import FakeRadio
+
+STATIONS = [
+    (-40000, 20, "CQ CQ DE I3ABC I3ABC K ", 1.0),
+    (-22000, 24, "CQ DX DE JA1QRS JA1QRS K ", 0.7),
+    (-8000, 18, "CQ TEST DE DL1XYZ DL1XYZ K ", 0.9),
+    (6000, 22, "CQ CQ DE VK2ABC VK2ABC K ", 0.5),
+    (18000, 26, "CQ DE ZS6XY ZS6XY K ", 0.6),
+    (40000, 20, "CQ CQ DE JA9OUT JA9OUT K ", 1.0),      # 14090 kHz: FUORI dal bandplan, va ignorata
+]
+ADIF = ("<EOH>\n<CALL:5>I3ABC<BAND:3>20m<MODE:2>CW<EOR>\n"
+        "<CALL:6>DL5ABC<BAND:3>40m<MODE:2>CW<EOR>\n")
+
+out = sys.argv[1] if len(sys.argv) > 1 else "/tmp/gui.png"
+port = 49950
+flexapi.API_PORT = port
+radio = FakeRadio(port, little=True, stations=STATIONS, secs=60)
+
+from flexcw.gui import App
+
+app = App()
+app.cfg.telnet_port = 0
+app.cfg.min_spot_snr = 3.0
+app.ctl.warmup = 0.5
+app.worked.path = None
+app.worked.import_adif_text(ADIF, app.dxcc)
+app.ip.set("127.0.0.1")
+app._toggle()
+t0 = time.time()
+while time.time() - t0 < 38:
+    app.update()
+    time.sleep(0.05)
+app.update()
+subprocess.run(["import", "-window", "root", out], check=False)
+base = out.rsplit(".", 1)[0]
+app._settings()
+for i in range(20):
+    app.update(); time.sleep(0.05)
+subprocess.run(["import", "-window", "root", base + "_set1.png"], check=False)
+nb = app._dlg.children[[k for k in app._dlg.children if "notebook" in k][0]]
+nb.select(1)
+for i in range(20):
+    app.update(); time.sleep(0.05)
+subprocess.run(["import", "-window", "root", base + "_set2.png"], check=False)
+nb.select(2)
+for i in range(10):
+    app.update(); time.sleep(0.05)
+nb.select(3)
+for i in range(10):
+    app.update(); time.sleep(0.05)
+subprocess.run(["import", "-window", "root", base + "_set4.png"], check=False)
+app._dlg.destroy()
+assert not any(s["call"] == "JA9OUT" for s in app.spots_all), "spot fuori bandplan!"
+print("spot:", [(s["call"], s["freq_khz"], s["entity"], s["status"]) for s in app.spots_all])
+print("log:", app.log.get("1.0", "end").strip().splitlines()[-6:])
+app.ctl.disconnect()
+app.destroy()

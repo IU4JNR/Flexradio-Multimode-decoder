@@ -4,36 +4,65 @@ import socket
 import threading
 import time
 
+from .bands import band_of
+from .logbook import WorkedDB
+
 CALL_RE = re.compile(
     r"^(?:[A-Z0-9]{1,3}/)?(?:[A-Z]{1,2}|[0-9][A-Z]|[A-Z][0-9])[0-9][A-Z]{1,4}(?:/[A-Z0-9]{1,4})?$")
 CONTEXT = {"CQ", "DE", "TEST", "QRZ"}
 
 
 class SpotManager:
-    def __init__(self, cfg, emit):
+    def __init__(self, cfg, emit, dxcc=None, worked=None):
         self.cfg = cfg
         self.emit = emit
+        self.dxcc = dxcc
+        self.worked = worked if worked is not None else WorkedDB(path=None)
         self.seen = {}          # call -> (freq_khz, time)
+        self.rejected = {}      # motivo -> conteggio (diagnostica)
+
+    def _rej(self, why):
+        self.rejected[why] = self.rejected.get(why, 0) + 1
 
     def on_word(self, ch, word):
+        cfg = self.cfg
         w = word.strip(".,?=")
         if len(w) < 4 or not CALL_RE.match(w):
             return
         ctx = any(x in CONTEXT for x in ch.words[-4:-1])
         ch.votes[w] = ch.votes.get(w, 0) + 1 + (1 if ctx else 0)
-        if ch.votes[w] < 2 or ch.dec is None or ch.dec.good < 0.55:
+        if ctx:
+            ch.ctx_calls = getattr(ch, "ctx_calls", set()) | {w}
+        if ch.votes[w] < cfg.min_votes:
             return
-        if ch.snr < self.cfg.min_spot_snr:
+        if cfg.require_context and w not in getattr(ch, "ctx_calls", set()):
+            self._rej("senza CQ/DE")
+            return
+        if ch.dec is None or ch.dec.good < cfg.min_quality:
+            self._rej("keying scadente")
+            return
+        if ch.snr < cfg.min_spot_snr:
+            self._rej("SNR basso")
             return
         fk = ch.freq / 1000.0
+        band = band_of(fk, cfg.bandplan)
+        if band is None:
+            self._rej("fuori bandplan")      # mai spot fuori dal bandplan
+            return
+        ent = self.dxcc.lookup(w) if self.dxcc else None
+        if cfg.strict_prefix and self.dxcc and self.dxcc.full and ent is None:
+            self._rej("prefisso sconosciuto")
+            return
         now = time.time()
         prev = self.seen.get(w)
-        if prev and abs(prev[0] - fk) < 1.0 and now - prev[1] < 600:
+        if prev and abs(prev[0] - fk) < cfg.dupe_khz and now - prev[1] < cfg.dupe_minutes * 60:
             return
         self.seen[w] = (fk, now)
         ch.call = w
         self.emit(dict(call=w, freq_khz=round(fk, 1), snr=int(round(ch.snr)),
-                       wpm=int(round(ch.wpm)), time=now, context=ch.text[-30:].strip()))
+                       wpm=int(round(ch.wpm)), time=now, context=ch.text[-30:].strip(),
+                       band=band, entity=ent.name if ent else "", cont=ent.cont if ent else "",
+                       status=self.worked.status(ent, band) if ent else ""))
 
 
 class ClusterServer:

@@ -1,5 +1,7 @@
 import json, os
-from dataclasses import dataclass, asdict, fields
+from dataclasses import dataclass, asdict, fields, field
+
+from .bands import default_plan, clean_plan, MODES
 
 
 def config_dir():
@@ -15,17 +17,40 @@ class Config:
     my_call: str = "N0CALL"
     rate: int = 192000          # sample rate DAX IQ (24000/48000/96000/192000)
     iq_channel: int = 1
+    iq_endian: str = "auto"     # auto / be / le: ordine dei byte dei float IQ
     pan_id: str = ""
     band: str = ""
     invert_iq: bool = False
-    iq_endian: str = "auto"      # auto / be / le: ordine dei byte dei float IQ
     detect_db: float = 8.0      # soglia di rilevamento segnale (dB sul rumore)
-    min_spot_snr: float = 6.0
     max_channels: int = 120
     channel_timeout: float = 8.0
     spot_to_radio: bool = True
     spot_lifetime: int = 600
     telnet_port: int = 7300
+
+    # --- bandplan e finestra di decodifica (kHz) ---
+    bandplan: dict = field(default_factory=default_plan)
+    decode_mode: str = "bandplan"            # bandplan / segment / slice
+    segments: dict = field(default_factory=dict)   # banda -> [da, a] (modalita' segmento)
+    slice_span: float = 3.0                  # kHz per lato intorno agli slice
+
+    # --- qualita' degli spot ---
+    min_spot_snr: float = 6.0
+    min_quality: float = 0.55   # qualita' minima del keying (0..1)
+    min_votes: int = 2          # conferme minime del nominativo
+    require_context: bool = False   # richiede CQ/DE/TEST/QRZ prima del nominativo
+    strict_prefix: bool = True      # scarta nominativi con prefisso sconosciuto (solo con cty.dat completo)
+    dupe_minutes: int = 10
+    dupe_khz: float = 1.0
+
+    # --- DXCC ---
+    cty_path: str = ""
+
+    # --- vista ---
+    view_min_snr: float = 0.0
+    view_band: str = "Tutte"
+    view_only_new: bool = False
+    beep_new: bool = True       # avviso sonoro per un nuovo Paese
 
     @staticmethod
     def path():
@@ -37,12 +62,42 @@ class Config:
         try:
             with open(cls.path(), "r", encoding="utf-8") as f:
                 d = json.load(f)
-            for fl in fields(cls):
-                if fl.name in d:
-                    setattr(c, fl.name, type(getattr(c, fl.name))(d[fl.name]))
         except Exception:
-            pass
+            return c
+        for fl in fields(cls):
+            if fl.name not in d:
+                continue
+            cur = getattr(c, fl.name)
+            try:
+                if isinstance(cur, dict):
+                    setattr(c, fl.name, dict(d[fl.name]))
+                else:
+                    setattr(c, fl.name, type(cur)(d[fl.name]))
+            except Exception:
+                pass
+        c.sanitize()
         return c
+
+    def sanitize(self):
+        """Riporta a valori validi cio' che e' stato letto dal file o dalla GUI."""
+        try:
+            self.bandplan = clean_plan(self.bandplan)
+        except ValueError:
+            self.bandplan = default_plan()
+        if self.decode_mode not in MODES:
+            self.decode_mode = "bandplan"
+        seg = {}
+        for band, v in (self.segments or {}).items():
+            try:
+                lo, hi = float(v[0]), float(v[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if band in self.bandplan and lo < hi:
+                seg[band] = [lo, hi]
+        self.segments = seg
+        self.slice_span = min(max(float(self.slice_span), 0.1), 50.0)
+        self.min_votes = max(1, int(self.min_votes))
+        self.my_call = (self.my_call or "N0CALL").upper()
 
     def save(self):
         try:

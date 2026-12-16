@@ -1,0 +1,348 @@
+"""Test di bandplan, finestre di decodifica, DXCC, log ADIF, filtri spot e modalita' slice."""
+import os
+import sys
+import tempfile
+import time
+
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
+os.environ["APPDATA"] = tempfile.mkdtemp()
+
+from flexcw import flexapi
+from flexcw.app import Controller
+from flexcw.bands import (DEFAULT_PLAN, clean_plan, decode_ranges, band_of, in_plan,
+                          pan_center_for, default_plan)
+from flexcw.config import Config
+from flexcw.dsp import SkimmerEngine
+from flexcw.dxcc import Dxcc
+from flexcw.logbook import (WorkedDB, parse_adif, export_csv, export_adif, NEW_DXCC, NEW_BAND, WORKED)
+from flexcw.spots import SpotManager
+from test_api import FakeRadio
+from test_dsp import synth
+
+
+class _Ch:
+    """Canale minimo per provare SpotManager senza il motore."""
+
+    def __init__(self, freq=14030000.0, snr=20.0, good=0.9, words=("AGN", "PSE", "I3ABC")):
+        from flexcw.morse import KeyDecoder
+        self.freq, self.snr, self.words, self.votes, self.text = freq, snr, list(words), {}, "CQ DE X"
+        self.dec = KeyDecoder(0.005)
+        self.dec.good = good
+        self.dec.dot = 0.06
+        self.call = ""
+
+    wpm = 20.0
+
+
+# --------------------------------------------------------------------- bandplan
+def test_default_bandplan_matches_spec():
+    assert DEFAULT_PLAN == {
+        "160m": [1800.0, 1850.0], "80m": [3500.0, 3570.0], "40m": [7000.0, 7070.0],
+        "30m": [10100.0, 10140.0], "20m": [14000.0, 14070.0], "17m": [18068.0, 18120.0],
+        "15m": [21000.0, 21080.0], "12m": [24890.0, 24920.0], "10m": [28000.0, 28300.0]}
+    assert band_of(14030.0, DEFAULT_PLAN) == "20m" and band_of(14070.5, DEFAULT_PLAN) is None
+    assert in_plan(28300.0, DEFAULT_PLAN) and not in_plan(28300.1, DEFAULT_PLAN)
+
+
+def test_clean_plan_validation():
+    p = clean_plan({"20m": [14000, 14060]})
+    assert p["20m"] == [14000.0, 14060.0] and p["40m"] == [7000.0, 7070.0]
+    for bad in ({"20m": [14070, 14000]}, {"20m": ["a", "b"]}, {"20m": [0, 10]}):
+        try:
+            clean_plan(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"accettato piano non valido {bad}")
+
+
+def test_decode_ranges_modes_never_exceed_plan():
+    cfg = Config()
+    fs, c = 192000, 14_050_000
+    # modalita' bandplan: la finestra IQ copre 13954-14146 ma si decodifica solo 14000-14070
+    r, note = decode_ranges(cfg, c, fs)
+    assert r == [(14_000_000.0, 14_070_000.0)], r
+    # fuori da ogni banda: niente
+    r, note = decode_ranges(cfg, 14_300_000, 96000)
+    assert r == [] and "bandplan" in note
+    # segmento: viene tagliato al bandplan
+    cfg.decode_mode = "segment"
+    cfg.segments = {"20m": [14020.0, 14100.0]}
+    r, _ = decode_ranges(cfg, c, fs)
+    assert r == [(14_020_000.0, 14_070_000.0)], r
+    cfg.segments = {"20m": [14100.0, 14200.0]}          # tutto fuori dal bandplan
+    assert decode_ranges(cfg, c, fs)[0] == []
+    # slice: ±3 kHz, tagliato al bandplan
+    cfg.decode_mode, cfg.slice_span = "slice", 3.0
+    r, _ = decode_ranges(cfg, c, fs, [14_030_000.0])
+    assert r == [(14_027_000.0, 14_033_000.0)], r
+    r, _ = decode_ranges(cfg, c, fs, [14_069_000.0])
+    assert r == [(14_066_000.0, 14_070_000.0)], r       # non supera 14070
+    r, _ = decode_ranges(cfg, c, fs, [14_090_000.0])    # slice fuori bandplan: ripiego sul bandplan
+    assert r == [(14_000_000.0, 14_070_000.0)], r
+    # senza slice: ripiego con nota
+    r, note = decode_ranges(cfg, c, fs, [])
+    assert r == [(14_000_000.0, 14_070_000.0)] and "slice" in note
+
+
+def test_pan_center_for_band():
+    plan = default_plan()
+    assert pan_center_for("20m", plan, 192000) == 14_035_000.0
+    assert abs(pan_center_for("10m", plan, 192000) - (28_000_000 + 192000 * 0.48)) < 1
+
+
+def test_config_roundtrip_and_sanitize():
+    cfg = Config()
+    cfg.bandplan["20m"] = [14000.0, 14060.0]
+    cfg.segments = {"20m": [14010.0, 14030.0], "99m": [1, 2]}
+    cfg.decode_mode = "slice"
+    cfg.save()
+    c2 = Config.load()
+    assert c2.bandplan["20m"] == [14000.0, 14060.0] and c2.bandplan["40m"] == [7000.0, 7070.0]
+    assert c2.segments == {"20m": [14010.0, 14030.0]} and c2.decode_mode == "slice"
+    cfg.decode_mode = "boh"
+    cfg.sanitize()
+    assert cfg.decode_mode == "bandplan"
+
+
+# ----------------------------------------------------------------------- motore
+def test_engine_ignores_signals_outside_plan():
+    fs = 192000
+    cfg = Config()
+    cfg.min_spot_snr = 3.0
+    spots = []
+    sm = SpotManager(cfg, spots.append)
+    eng = SkimmerEngine(fs, 14_050_000, cfg, sm.on_word)
+    ranges, _ = decode_ranges(cfg, 14_050_000, fs)
+    eng.set_ranges(ranges)
+    st = [(-20000, 20, "CQ CQ DE I3ABC I3ABC K ", 1.0),        # 14030: dentro
+          (40000, 20, "CQ CQ DE JA9OUT JA9OUT K ", 1.0)]       # 14090: fuori dal bandplan
+    x = synth(fs, 50, st, seed=11)
+    for i in range(0, len(x), 4800):
+        eng.feed(x[i:i + 4800])
+        eng.process_pending()
+    calls = {s["call"] for s in spots}
+    freqs = [c["freq"] for c in eng.snapshot()["channels"]]
+    print("spot:", calls, "canali:", [round(f) for f in freqs])
+    assert "I3ABC" in calls and "JA9OUT" not in calls
+    assert all(14_000_000 <= f <= 14_070_000 for f in freqs), freqs
+    assert eng.snapshot()["ranges"] == [(14_000_000.0, 14_070_000.0)]
+
+
+def test_range_change_drops_channels_outside():
+    fs = 192000
+    cfg = Config()
+    eng = SkimmerEngine(fs, 14_050_000, cfg, None)
+    x = synth(fs, 25, [(-20000, 20, "CQ CQ DE I3ABC I3ABC K ", 1.0)], seed=2)
+    for i in range(0, len(x), 4800):
+        eng.feed(x[i:i + 4800])
+        eng.process_pending()
+    assert len(eng.channels) == 1
+    eng.set_ranges([(14_040_000.0, 14_050_000.0)])      # il segnale a 14030 non e' piu' nella finestra
+    assert len(eng.channels) == 0
+
+
+# ------------------------------------------------------------------------ DXCC
+def test_dxcc_builtin_lookups():
+    d = Dxcc()
+    cases = {
+        "I3ABC": "Italy", "IU4JNR": "Italy", "IS0ABC": "Sardinia", "DL1XYZ": "Germany",
+        "JA1QRS": "Japan", "W1AW": "United States", "KL7XX": "Alaska", "KH6XX": "Hawaii",
+        "VK2ABC": "Australia", "ZS6XY": "South Africa", "PY2XX": "Brazil", "9H1AA": "Malta",
+        "GM3ABC": "Scotland", "G3ABC": "England", "UA3XX": "European Russia",
+        "UA9XX": "Asiatic Russia", "RA2FAA": "Kaliningrad", "EA8ABC": "Canary Islands",
+        "3B8CF": "Mauritius", "VE3XX": "Canada",
+        # portatili e prefissi
+        "DL/I3ABC": "Germany", "I3ABC/P": "Italy", "EA8/DL1XYZ": "Canary Islands", "IU4JNR/QRP": "Italy",
+    }
+    for call, name in cases.items():
+        e = d.lookup(call)
+        assert e and e.name == name, (call, e)
+    assert d.lookup("QQ9ZZ") is None and d.lookup("") is None
+
+
+_CTY = "\n".join(
+    ["Italy:                   15:  28:  EU:   42.00:   -12.00:    -1.0:  I:",
+     "    I,IK,IZ,IW,IU,=IA1XYZ(14)[28];",
+     "Sardinia:                15:  28:  EU:   40.00:    -9.00:    -1.0:  IS0:",
+     "    IS0,IM0,=I0ABC;",
+     "Germany:                 14:  28:  EU:   51.00:    -10.0:    -1.0:  DL:",
+     "    DL,DA,DB,",
+     "    DC,DD;",
+     "Non Dxcc Thing:          14:  28:  EU:   51.00:    -10.0:    -1.0:  *XX:",
+     "    XX1;"]
+    + [f"Dummy{n}:               1:   1:  EU:    0.00:      0.0:     0.0:  Q{n}:\n    Q{n};" for n in range(120)])
+
+
+def test_cty_parser_and_lookup():
+    d = Dxcc()
+    n = d.load_cty_text(_CTY)
+    assert d.full and n >= 120
+    assert d.lookup("I3ABC").name == "Italy"
+    assert d.lookup("IA1XYZ").name == "Italy"               # chiamata esatta con override
+    assert d.lookup("I0ABC").name == "Sardinia"              # esatta batte il prefisso "I"
+    assert d.lookup("DC1XX").name == "Germany"               # elenco su due righe
+    assert d.lookup("XX1ABC").valid is False                 # entita' non DXCC
+    assert d.lookup("Q5ABC").name == "Dummy5"
+    try:
+        Dxcc().load_cty_text("niente di valido")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("cty.dat non valido accettato")
+
+
+# --------------------------------------------------------------------- log ADIF
+ADIF = """Esempio
+<ADIF_VER:5>3.1.4 <EOH>
+<CALL:5>I3ABC<BAND:3>20M<MODE:2>CW<QSO_DATE:8>20260101<EOR>
+<CALL:6>DL5ABC<FREQ:8>7.030000<MODE:2>CW<EOR>
+<CALL:5>JA1XX<BAND:3>20m<EOR>
+<CALL:5>QQ9ZZ<BAND:3>20m<EOR>
+"""
+
+
+def test_adif_import_and_status():
+    d = Dxcc()
+    recs = parse_adif(ADIF)
+    assert [r["CALL"] for r in recs] == ["I3ABC", "DL5ABC", "JA1XX", "QQ9ZZ"], recs
+    w = WorkedDB(path=None)
+    assert w.status(d.lookup("I3ABC"), "20m") == ""          # nessun log: non si puo' dire
+    tot, ok = w.import_adif_text(ADIF, d)
+    assert tot == 4 and ok == 3
+    it, de, ja, vk = d.lookup("I3ABC"), d.lookup("DL1XYZ"), d.lookup("JA1QRS"), d.lookup("VK2ABC")
+    assert w.status(it, "20m") == WORKED
+    assert w.status(it, "40m") == NEW_BAND
+    assert w.status(de, "40m") == WORKED                      # banda ricavata da FREQ=7.030
+    assert w.status(de, "20m") == NEW_BAND
+    assert w.status(vk, "20m") == NEW_DXCC
+    assert w.status(ja, "20m") == WORKED
+
+
+def test_worked_persistence():
+    path = os.path.join(tempfile.mkdtemp(), "w.json")
+    d = Dxcc()
+    w = WorkedDB(path=path)
+    w.import_adif_text(ADIF, d)
+    w2 = WorkedDB(path=path)
+    assert w2.entities == w.entities and w2.slots == w.slots and w2.qsos == w.qsos
+    w2.clear()
+    assert WorkedDB(path=path).empty
+
+
+def test_exports():
+    spots = [dict(call="I3ABC", freq_khz=14030.0, snr=30, wpm=22, time=1_800_000_000.0, band="20m",
+                  entity="Italy", cont="EU", status=WORKED)]
+    d = tempfile.mkdtemp()
+    export_csv(spots, os.path.join(d, "s.csv"))
+    export_adif(spots, os.path.join(d, "s.adi"), "IU4JNR")
+    csv_txt = open(os.path.join(d, "s.csv"), encoding="utf-8").read()
+    assert "I3ABC" in csv_txt and "14030.0" in csv_txt and "Italy" in csv_txt
+    adi = open(os.path.join(d, "s.adi"), encoding="utf-8").read()
+    recs = parse_adif(adi)
+    assert recs[0]["CALL"] == "I3ABC" and recs[0]["BAND"] == "20m" and recs[0]["FREQ"] == "14.030000"
+    assert recs[0]["MODE"] == "CW" and recs[0]["STATION_CALLSIGN"] == "IU4JNR"
+
+
+# ------------------------------------------------------------------ filtri spot
+def _manager(cfg=None, dxcc=None, worked=None):
+    out = []
+    return SpotManager(cfg or Config(), out.append, dxcc, worked), out
+
+
+def _feed(sm, ch, word, times=2):
+    for _ in range(times):
+        sm.on_word(ch, word)
+
+
+def test_spot_requires_votes_quality_snr_and_plan():
+    cfg = Config()
+    sm, out = _manager(cfg)
+    ch = _Ch()
+    sm.on_word(ch, "I3ABC")
+    assert not out                                            # una sola conferma non basta
+    sm.on_word(ch, "I3ABC")
+    assert len(out) == 1 and out[0]["band"] == "20m"
+    sm, out = _manager(cfg)
+    _feed(sm, _Ch(good=0.3), "I3ABC")
+    _feed(sm, _Ch(snr=1.0), "I3ABC")
+    _feed(sm, _Ch(freq=14_090_000.0), "I3ABC")                # fuori bandplan: mai spot
+    assert not out
+    assert sm.rejected.get("keying scadente") and sm.rejected.get("SNR basso") and sm.rejected.get("fuori bandplan")
+
+
+def test_spot_dupes_and_context():
+    cfg = Config()
+    sm, out = _manager(cfg)
+    _feed(sm, _Ch(), "I3ABC", 3)
+    _feed(sm, _Ch(), "I3ABC", 3)                              # stessa freq entro 10 min: duplicato
+    assert len(out) == 1
+    _feed(sm, _Ch(freq=14_050_000.0), "I3ABC", 2)             # altra frequenza: nuovo spot
+    assert len(out) == 2
+    cfg.require_context = True
+    sm, out = _manager(cfg)
+    _feed(sm, _Ch(), "I3ABC", 3)
+    assert not out and sm.rejected.get("senza CQ/DE")
+    _feed(sm, _Ch(words=("CQ", "DE", "I3ABC")), "I3ABC", 1)   # con CQ DE davanti basta una parola
+    assert len(out) == 1
+
+
+def test_spot_strict_prefix_and_status():
+    d = Dxcc()
+    d.load_cty_text(_CTY)                                     # database completo ma senza JA
+    w = WorkedDB(path=None)
+    w.import_adif_text(ADIF, Dxcc())
+    cfg = Config()
+    sm, out = _manager(cfg, d, w)
+    _feed(sm, _Ch(), "JA1QRS")                                # prefisso sconosciuto nel database
+    assert not out and sm.rejected.get("prefisso sconosciuto")
+    _feed(sm, _Ch(), "I3ABC")
+    assert out[0]["entity"] == "Italy"
+    cfg.strict_prefix = False
+    _feed(sm, _Ch(freq=14_040_000.0), "JA1QRS")
+    assert out[-1]["entity"] == "" and out[-1]["status"] == ""
+
+
+# ----------------------------------------------------- modalita' slice e sintonia
+def test_slice_mode_and_tune_with_fake_radio():
+    port = 49923
+    flexapi.API_PORT = port
+    radio = FakeRadio(port, little=True, secs=45, stations=[
+        (-20000, 20, "CQ CQ DE I3ABC I3ABC K ", 1.0),         # 14030: dentro lo slice (±3 kHz)
+        (-5000, 22, "CQ CQ DE DL1XYZ DL1XYZ K ", 0.9)])       # 14045: fuori dallo slice
+    cfg = Config()
+    cfg.telnet_port = 0
+    cfg.min_spot_snr = 3.0
+    cfg.decode_mode = "slice"
+    cfg.spot_to_radio = False
+    logs, spots = [], []
+    ctl = Controller(cfg, logs.append, spots.append)
+    ctl.warmup = 1.0
+    ctl.connect("127.0.0.1")
+    t0 = time.time()
+    while time.time() - t0 < 50 and not any(s["call"] == "I3ABC" for s in spots):
+        time.sleep(0.2)
+    time.sleep(6)                                              # il DL1XYZ comparirebbe nello stesso tempo
+    calls = {s["call"] for s in spots}
+    ranges = list(ctl.ranges)
+    ok = ctl.tune(14030.0)
+    refused = ctl.tune(14090.0)                                # fuori bandplan: non va inviata
+    ctl.disconnect()
+    print("spot:", calls, "ranges:", ranges)
+    assert "I3ABC" in calls and "DL1XYZ" not in calls, calls
+    assert ranges == [(14_027_000.0, 14_033_000.0)], ranges
+    assert ok and not refused
+    assert "slice tune 0 14.030000" in radio.cmds, radio.cmds
+    assert not any(c.startswith("slice tune 0 14.090") for c in radio.cmds)
+
+
+TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
+
+if __name__ == "__main__":
+    for t in TESTS:
+        t0 = time.time()
+        t()
+        print(f"ok  {t.__name__} ({time.time() - t0:.1f}s)")
+    print("OK")

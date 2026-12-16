@@ -57,7 +57,7 @@ def run(fs=192000, secs=60):
     stations = [
         (-30000, 22, "CQ CQ CQ DE I3ABC I3ABC K ", 1.0),
         (-5000, 28, "CQ TEST DE DL1XYZ DL1XYZ TEST ", 0.8),
-        (41000, 18, "CQ DE JA1QRS JA1QRS PSE K ", 0.6),
+        (15000, 18, "CQ DE JA1QRS JA1QRS PSE K ", 0.6),
     ]
     x = synth(fs, secs, stations)
     chunk = 4800
@@ -74,7 +74,7 @@ def test_engine_spots_all_calls():
     print("spot:", [(s["call"], s["freq_khz"], s["snr"], s["wpm"]) for s in spots])
     assert {"I3ABC", "DL1XYZ", "JA1QRS"} <= calls, f"spot mancanti: {calls}"
     for s in spots:
-        exp = {"I3ABC": 14020.0, "DL1XYZ": 14045.0, "JA1QRS": 14091.0}.get(s["call"])
+        exp = {"I3ABC": 14020.0, "DL1XYZ": 14045.0, "JA1QRS": 14065.0}.get(s["call"])
         if exp:
             assert abs(s["freq_khz"] - exp) < 0.6, (s, exp)
 
