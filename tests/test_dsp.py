@@ -79,7 +79,26 @@ def test_engine_spots_all_calls():
             assert abs(s["freq_khz"] - exp) < 0.6, (s, exp)
 
 
+def test_weak_signals_and_rates():
+    """Ampiezze reali (molto piccole), segnali piu' deboli e sample rate diversi."""
+    for fs, scale in ((192000, 1e-4), (96000, 3e-5), (48000, 1e-3)):
+        cfg = Config()
+        cfg.min_spot_snr = 3.0
+        spots = []
+        sm = SpotManager(cfg, spots.append)
+        eng = SkimmerEngine(fs, 7_030_000, cfg, sm.on_word)
+        st = [(-12000 if fs > 48000 else -6000, 20, "CQ CQ DE IU4JNR IU4JNR K ", 0.35)]
+        x = (synth(fs, 60, st, noise=0.3, seed=7) * scale).astype(np.complex64)
+        for i in range(0, len(x), 4800):
+            eng.feed(x[i:i + 4800])
+            eng.process_pending()
+        calls = {s["call"] for s in spots}
+        print(f"fs={fs} scala={scale}: {calls}  debug={eng.debug()}")
+        assert "IU4JNR" in calls, (fs, calls)
+
+
 if __name__ == "__main__":
     t0 = time.time()
     test_engine_spots_all_calls()
+    test_weak_signals_and_rates()
     print(f"OK in {time.time() - t0:.1f}s")

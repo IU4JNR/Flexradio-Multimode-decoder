@@ -210,6 +210,14 @@ class SkimmerEngine:
             else:
                 ch.word += c
 
+    def debug(self):
+        with self.lock:
+            if self.avg is None or self.nf is None:
+                return dict(blocks=self.blk, channels=0, peak_db=None)
+            r = (self.avg / np.maximum(self.nf, 1e-20))[self.valid]
+            return dict(blocks=self.blk, channels=len(self.channels),
+                        peak_db=float(10 * np.log10(max(float(r.max()), 1e-12))))
+
     # ------------------------------------------------------------- snapshot
     def snapshot(self):
         with self.lock:

@@ -55,6 +55,7 @@ class FlexRadio:
         self.version = "?"
         self.local_ip = None
         self.pans = {}              # "0x40000000" -> dict
+        self.streams = {}           # "0x20000000" -> dict (status stream)
         self.on_pan = None          # callback(pan_id, dict)
         self._pending = {}
         self._lock = threading.Lock()
@@ -140,6 +141,14 @@ class FlexRadio:
             self.log("Radio: " + rest.partition("|")[2])
 
     def _status(self, body):
+        if body.startswith("stream "):
+            tok = body[7:].split()
+            if tok:
+                if "removed" in tok:
+                    self.streams.pop(tok[0], None)
+                else:
+                    self.streams.setdefault(tok[0], {}).update(_kv(tok[1:]))
+            return
         if not body.startswith("display pan "):
             return
         tok = body[12:].split()
@@ -168,6 +177,8 @@ class IQReceiver:
         self.stream_id = None
         self.pkts = 0
         self.lost = 0
+        self.unmatched = 0
+        self.seen = {}              # stream id -> pacchetti (anche quelli scartati)
         self._last = None
         self._run = False
 
@@ -195,6 +206,8 @@ class IQReceiver:
                 continue
             _, sid, _, cnt, payload = r
             if self.stream_id is not None and sid != self.stream_id:
+                self.unmatched += 1
+                self.seen[sid] = self.seen.get(sid, 0) + 1
                 continue
             self.pkts += 1
             if self._last is not None and cnt != (self._last + 1) & 0xF:

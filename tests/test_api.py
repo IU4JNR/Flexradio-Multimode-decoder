@@ -57,6 +57,13 @@ class FakeRadio:
         if cmd.startswith("client udpport"):
             self.udp_port = int(cmd.split()[-1])
         if cmd.startswith("stream create"):
+            if cmd.count("pan=") or cmd.count("ip="):
+                # come SmartSDR reale: risposta senza ID, l'ID arriva nello status
+                c.sendall(f"R{seq}|00000000|\n".encode())
+                c.sendall(f"S12345678|stream 0x{self.sid:08X} type=dax_iq daxiq_channel=1 "
+                          f"pan=0x40000000 daxiq_rate=48\n".encode())
+                threading.Thread(target=self._stream, daemon=True).start()
+                return
             msg = f"{self.sid:08X}"
             threading.Thread(target=self._stream, daemon=True).start()
         c.sendall(f"R{seq}|00000000|{msg}\n".encode())
@@ -100,6 +107,8 @@ def test_controller_with_fake_radio():
     assert abs(spots[0]["freq_khz"] - 14030.0) < 0.6, spots[0]
     assert any(c.startswith("spot add") for c in radio.cmds), radio.cmds
     assert any(c.startswith("stream create type=dax_iq") for c in radio.cmds)
+    assert any(c.startswith("stream set 0x") and "daxiq_rate=192" in c for c in radio.cmds), radio.cmds
+    assert any(c.startswith("display pan set") and "daxiq_channel=1" in c for c in radio.cmds)
 
 
 if __name__ == "__main__":

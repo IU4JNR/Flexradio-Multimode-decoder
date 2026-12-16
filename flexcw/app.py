@@ -1,4 +1,5 @@
 """Controller: collega radio -> motore DSP -> spot (radio, cluster telnet, GUI)."""
+import threading
 import time
 from .flexapi import FlexRadio, IQReceiver
 from .dsp import SkimmerEngine
@@ -57,30 +58,87 @@ class Controller:
         rx.start()
         self.rx = rx
         ch, port, lip = cfg.iq_channel, rx.port, radio.local_ip
+        self._cmd("sub dax_iq all")
         self._cmd(f"client udpport {port}")
-        sid = None
+        sid, created = None, False
         for v in (f"stream create type=dax_iq daxiq_channel={ch} pan={pid} ip={lip} port={port}",
                   f"stream create type=dax_iq daxiq_channel={ch} ip={lip} port={port}",
                   f"stream create type=dax_iq daxiq_channel={ch}"):
             st, msg = self._cmd(v)
-            if st == 0 and msg:
-                try:
-                    sid = int(msg.strip(), 16)
-                    break
-                except ValueError:
-                    pass
-        if sid is None:
+            if st != 0:
+                continue
+            created = True
+            sid = self._parse_sid(msg) or self._wait_stream(ch, 2.5)
+            break
+        if not created:
             raise RuntimeError("Creazione stream DAX IQ rifiutata dalla radio (vedi log)")
+        if sid is None:
+            log("ID dello stream non comunicato dalla radio: accetto qualsiasi pacchetto IQ")
         self.stream_id = sid
         rx.stream_id = sid
-        st, _ = self._cmd(f"dax iq set {ch} pan={pid} rate={fs}")
-        log(f"Stream DAX IQ 0x{sid:X}: pan {pid}, {fs} Hz, centro {center/1e6:.4f} MHz")
+        # associa il canale DAX IQ al panadapter e imposta la velocita' (kHz)
+        self._cmd(f"display pan set {pid} daxiq_channel={ch}")
+        ok = False
+        if sid is not None:
+            st, _ = self._cmd(f"stream set 0x{sid:X} daxiq_rate={fs // 1000}")
+            ok = st == 0
+        if not ok:
+            self._cmd(f"dax iq set {ch} pan={pid} rate={fs}")
+        sidtxt = f"0x{sid:X}" if sid is not None else "?"
+        log(f"Stream DAX IQ {sidtxt}: pan {pid}, {fs} Hz, centro {center/1e6:.4f} MHz")
+        threading.Timer(6.0, self._watchdog_iq).start()
+        threading.Timer(20.0, self._watchdog_dsp).start()
         if cfg.telnet_port:
             try:
                 self.cluster = ClusterServer(cfg.telnet_port, cfg.my_call, log)
                 self.cluster.start()
             except OSError as e:
                 log(f"Cluster telnet non avviato: {e}")
+
+    @staticmethod
+    def _parse_sid(msg):
+        try:
+            return int(msg.strip().split()[0], 16) if msg and msg.strip() else None
+        except ValueError:
+            return None
+
+    def _wait_stream(self, ch, timeout):
+        """Se la risposta non contiene l'ID, lo ricava dal messaggio di stato dello stream."""
+        t0 = time.time()
+        while time.time() - t0 < timeout and self.radio:
+            for sid, d in list(self.radio.streams.items()):
+                if d.get("type") == "dax_iq" and d.get("daxiq_channel") == str(ch):
+                    try:
+                        return int(sid, 16)
+                    except ValueError:
+                        pass
+            time.sleep(0.1)
+        return None
+
+    def _watchdog_iq(self):
+        rx = self.rx
+        if not rx or not self.connected:
+            return
+        if rx.pkts > 0:
+            self.log(f"Diagnostica: flusso IQ OK ({rx.pkts} pacchetti, {rx.lost} persi)")
+        elif rx.unmatched:
+            self.log(f"Diagnostica: arrivano pacchetti con ID stream diverso da quello atteso: "
+                     f"{', '.join('0x%X' % k for k in rx.seen)}. Riconnetti per riprovare.")
+        else:
+            self.log("Diagnostica: NESSUN pacchetto IQ ricevuto in 6 s. Controlla il firewall di "
+                     "Windows (UDP in ingresso per FlexCWSkimmer.exe), che DAX IQ sia abilitato "
+                     "in SmartSDR e che PC e radio siano sulla stessa rete.")
+
+    def _watchdog_dsp(self):
+        eng = self.engine
+        if not eng or not self.connected:
+            return
+        d = eng.debug()
+        if d is None or d.get("peak_db") is None:
+            self.log("Diagnostica: il motore non ha ancora elaborato campioni")
+            return
+        self.log(f"Diagnostica: blocchi elaborati {d['blocks']}, canali CW {d['channels']}, "
+                 f"picco {d['peak_db']:.0f} dB sul rumore")
 
     def _cmd(self, cmd):
         try:
