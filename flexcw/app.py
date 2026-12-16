@@ -15,6 +15,7 @@ class Controller:
     def __init__(self, cfg, log, on_spot, dxcc=None, worked=None, master=None, on_remove=None):
         self.cfg, self.log, self.on_spot = cfg, log, on_spot
         self.on_remove = on_remove
+        self._pan_logged = 0.0
         self.dxcc = dxcc if dxcc is not None else Dxcc()
         self.worked = worked if worked is not None else WorkedDB(path=None)
         self.range_note = ""
@@ -60,8 +61,10 @@ class Controller:
         fs = int(cfg.rate)
 
         self.engine = SkimmerEngine(fs, center, cfg, self.spots.on_word)
+        self._pan_logged = center
         self.update_ranges()
         self.engine.start()
+        threading.Thread(target=self._poll_pan, args=(radio,), daemon=True).start()
         rx = IQReceiver(self._on_iq, warmup=self.warmup, endian=cfg.iq_endian)
         rx.on_restart = lambda: self.engine and self.engine.flush()
         rx.start()
@@ -201,10 +204,24 @@ class Controller:
     def _on_pan(self, pid, d):
         if pid == self.pan_id and self.engine and "center" in d:
             try:
-                self.engine.center_pending = float(d["center"]) * 1e6
+                c = float(d["center"]) * 1e6
             except ValueError:
                 return
+            if abs(c - self._pan_logged) > 500.0:
+                self._pan_logged = c
+                self.log(f"Panadapter {pid}: centro {c / 1e6:.4f} MHz, larghezza {d.get('bandwidth', '?')} MHz")
+            self.engine.center_pending = c
             self.update_ranges()
+
+    def _poll_pan(self, radio):
+        """Richiede periodicamente lo stato dei panadapter: cosi' il cambio banda fatto dalla radio
+        (o da AetherSDR) viene seguito anche se la radio non invia l'aggiornamento spontaneamente."""
+        while self.radio is radio and radio.alive:
+            time.sleep(2.0)
+            try:
+                radio.send("sub pan all")
+            except Exception:
+                return
 
     def _on_slice(self):
         if self.cfg.decode_mode == "slice":
@@ -257,6 +274,10 @@ class Controller:
         for kind in ("pan", "panafall"):
             st, _ = self._cmd(f"display {kind} set {self.pan_id} center={center / 1e6:.6f} bandwidth={bw:.6f}")
             if st == 0:
+                # la radio ha accettato: segui subito il nuovo centro (lo stato successivo lo confermera' o correggera')
+                if self.engine:
+                    self.engine.center_pending = center
+                    self.update_ranges()
                 return
 
     def tune(self, freq_khz):

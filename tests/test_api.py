@@ -34,6 +34,7 @@ class FakeRadio:
         self.srv.bind(("127.0.0.1", port))
         self.srv.listen(1)
         self.cmds = []
+        self.pan_center = 14.05          # MHz; cambia "dalla radio" senza notifiche spontanee
         self.udp_port = None
         self.sid = 0x20000001
         # il segnale si prepara prima, cosi' i pacchetti spuri iniziali partono subito come sulla radio vera
@@ -46,7 +47,8 @@ class FakeRadio:
     def _serve(self):
         c, _ = self.srv.accept()
         c.sendall(b"V1.4.0.0\nH12345678\n")
-        c.sendall(b"S12345678|display pan 0x40000000 center=14.050000 bandwidth=0.192000\n")
+        self.conn = c
+        c.sendall(f"S12345678|display pan 0x40000000 center={self.pan_center:.6f} bandwidth=0.192000\n".encode())
         buf = b""
         while True:
             d = c.recv(4096)
@@ -74,6 +76,10 @@ class FakeRadio:
             msg = f"{self.sid:08X}"
             threading.Thread(target=self._stream, daemon=True).start()
         c.sendall(f"R{seq}|00000000|{msg}\n".encode())
+        if cmd.startswith("display pan set") and "center=" in cmd:       # la radio non notifica il cambio
+            self.pan_center = float(cmd.split("center=")[1].split()[0])
+        if cmd == "sub pan all":                                          # ma risponde con lo stato attuale
+            c.sendall(f"S12345678|display pan 0x40000000 center={self.pan_center:.6f} bandwidth=0.192000\n".encode())
         if cmd == "sub slice all":
             c.sendall(b"S12345678|slice 0 in_use=1 RF_frequency=14.030000 active=1 pan=0x40000000\n")
 

@@ -500,6 +500,30 @@ def test_slice_mode_and_tune_with_fake_radio():
     assert not any(c.startswith("slice tune 0 14.090") for c in radio.cmds)
 
 
+def test_follows_band_change_from_radio():
+    """Cambio banda fatto dalla radio senza notifica spontanea: il polling lo rileva; go_band lo applica subito."""
+    port = 49925
+    flexapi.API_PORT = port
+    radio = FakeRadio(port, little=True, secs=30, stations=[])
+    cfg = Config()
+    cfg.telnet_port = 0
+    cfg.spot_to_radio = False
+    ctl = Controller(cfg, lambda m: None, lambda s: None)
+    ctl.warmup = 1.0
+    ctl.connect("127.0.0.1")
+    assert abs(ctl.engine.center - 14_050_000) < 1
+    radio.pan_center = 7.035                                  # l'utente cambia banda sulla radio (40m)
+    t0 = time.time()
+    while time.time() - t0 < 8 and abs(ctl.engine.center - 7_035_000) > 1:
+        time.sleep(0.2)
+    assert abs(ctl.engine.center - 7_035_000) < 1, ctl.engine.center
+    assert ctl.ranges and all(7_000_000 <= a and b <= 7_070_000 for a, b in ctl.ranges), ctl.ranges
+    ctl.go_band("80m")                                        # cambio banda dal selettore dell'app
+    assert abs(ctl.engine.center - ctl.engine.center_pending) < 1 and 3_500_000 < ctl.engine.center < 3_700_000
+    assert ctl.ranges and all(3_500_000 <= a and b <= 3_570_000 for a, b in ctl.ranges), ctl.ranges
+    ctl.disconnect()
+
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
 
 if __name__ == "__main__":
