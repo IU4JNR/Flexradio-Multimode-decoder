@@ -36,6 +36,11 @@ class FakeRadio:
         self.cmds = []
         self.udp_port = None
         self.sid = 0x20000001
+        # il segnale si prepara prima, cosi' i pacchetti spuri iniziali partono subito come sulla radio vera
+        x = synth(192000, 40, [(-20000, 20, "CQ CQ DE I3ABC I3ABC K ", 1.0)], seed=3)
+        if little:      # come il 6600: ampiezze grandi, interi multipli di 16
+            x = (np.round(x.view(np.float32) * 1500 / 16) * 16).astype(np.float32).view(np.complex64)
+        self.x = x
         threading.Thread(target=self._serve, daemon=True).start()
 
     def _serve(self):
@@ -73,28 +78,26 @@ class FakeRadio:
     def _stream(self):
         time.sleep(0.2)
         fs = 192000
-        x = synth(fs, 25, [(-20000, 20, "CQ CQ DE I3ABC I3ABC K ", 1.0)], seed=3)
-        if self.little:      # come il 6600: ampiezze grandi, interi multipli di 16
-            x = (np.round(x.view(np.float32) * 1500 / 16) * 16).astype(np.float32).view(np.complex64)
+        x = self.x
         u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         # transitorio iniziale come sulla radio vera: pacchetti a 48 kHz con valori spuri
         rng = np.random.default_rng(0)
         for k in range(150):
             junk = (rng.normal(size=512) * 6 + 1j * rng.normal(size=512) * 6).astype(np.complex64)
-            u.sendto(vita_packet(self.sid, k, junk, cc=0x02E4), ("127.0.0.1", self.udp_port))
+            u.sendto(vita_packet(self.sid, k, junk, cc=0x02E4, little=self.little), ("127.0.0.1", self.udp_port))
         n, cnt = 1024, 0
         t0 = time.time()
         for i in range(0, len(x) - n, n):
             u.sendto(vita_packet(self.sid, cnt, x[i:i + n], little=self.little), ("127.0.0.1", self.udp_port))
             cnt += 1
-            # ritmo ~ 4x tempo reale per accorciare il test
-            target = t0 + (i + n) / fs / 4
+            # ritmo ~ 2x tempo reale per accorciare il test
+            target = t0 + (i + n) / fs / 2
             dt = target - time.time()
             if dt > 0:
                 time.sleep(dt)
 
 
-def test_controller_with_fake_radio(little=False, port=49920):
+def test_controller_with_fake_radio(little=False, port=49920, warmup=1.0):
     flexapi.API_PORT = port
     radio = FakeRadio(port, little)
     cfg = Config()
@@ -103,10 +106,10 @@ def test_controller_with_fake_radio(little=False, port=49920):
     cfg.spot_to_radio = True
     logs, spots = [], []
     ctl = Controller(cfg, logs.append, spots.append)
-    ctl.warmup = 1.0
+    ctl.warmup = warmup
     ctl.connect("127.0.0.1")
     t0 = time.time()
-    while not spots and time.time() - t0 < 30:
+    while not spots and time.time() - t0 < 45:
         time.sleep(0.2)
     st = ctl.stats()
     ctl.disconnect()
@@ -124,7 +127,13 @@ def test_controller_little_endian_radio():
     test_controller_with_fake_radio(little=True, port=49921)
 
 
+def test_class_change_without_warmup():
+    """Senza scarto iniziale i pacchetti spuri a 48 kHz entrano: il cambio di classe deve resettare il motore."""
+    test_controller_with_fake_radio(little=True, port=49922, warmup=0.0)
+
+
 if __name__ == "__main__":
     test_controller_with_fake_radio()
+    test_class_change_without_warmup()
     test_controller_little_endian_radio()
     print("OK")

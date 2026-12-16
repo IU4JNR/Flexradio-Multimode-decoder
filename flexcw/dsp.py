@@ -72,6 +72,13 @@ class SkimmerEngine:
             self.blk = 0
             self.clock = 0.0
 
+    def flush(self):
+        """Scarta campioni in coda e stato (es. cambio di rate del flusso)."""
+        with self._plock:
+            self._pending, self._pending_n = [], 0
+        self._buf = np.zeros(0, np.complex64)
+        self.reset()
+
     def set_center(self, hz):
         if abs(hz - self.center) > 1.0:
             self.center = float(hz)

@@ -56,6 +56,7 @@ class Controller:
         self.engine = SkimmerEngine(fs, center, cfg, self.spots.on_word)
         self.engine.start()
         rx = IQReceiver(self._on_iq, warmup=self.warmup, endian=cfg.iq_endian)
+        rx.on_restart = lambda: self.engine and self.engine.flush()
         rx.start()
         self.rx = rx
         ch, port, lip = cfg.iq_channel, rx.port, radio.local_ip

@@ -169,10 +169,14 @@ class IQReceiver:
 
     def __init__(self, on_samples, port=0, warmup=3.0, endian="auto"):
         self.on_samples = on_samples
-        self.fmt = endian if endian in ("be", "le") else None   # ordine byte dei float
+        self._auto = endian not in ("be", "le")
+        self.fmt = None if self._auto else endian               # ordine byte dei float
         self.warmup = warmup            # secondi iniziali scartati (transitorio all'avvio dello stream)
         self.t_start = time.time()
         self.cc_lock = None             # class code del flusso stabile
+        self.on_restart = None          # callback: il tipo di flusso e' cambiato (es. altro rate)
+        self._cc_prev = None
+        self._cc_run = 0
         self.warm_dropped = 0
         self.wrong_cc = 0
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -249,12 +253,21 @@ class IQReceiver:
                 self._last = None
                 continue
             if cc is not None:
-                if self.cc_lock is None:
-                    self.cc_lock = cc
-                elif cc != self.cc_lock:        # pacchetti di un altro rate/tipo: scarta
+                # accetta solo dopo 20 pacchetti consecutivi con la stessa classe (stabile)
+                if cc != self._cc_prev:
+                    self._cc_prev = cc
+                    self._cc_run = 0
+                self._cc_run += 1
+                if self._cc_run < 20:
                     self.wrong_cc += 1
                     self._last = None
                     continue
+                if cc != self.cc_lock:
+                    if self.cc_lock is not None and self.on_restart:
+                        self.on_restart()
+                    self.cc_lock = cc
+                    if self._auto:
+                        self.fmt = None         # nuovo tipo di flusso: ridecidi il formato
             self.pkts += 1
             if self._last is not None and cnt != (self._last + 1) & 0xF:
                 self.lost += (cnt - self._last - 1) & 0xF
