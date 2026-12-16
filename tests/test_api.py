@@ -17,8 +17,9 @@ from flexcw.config import Config
 from test_dsp import synth
 
 
-def vita_packet(sid, count, iq, cc=0x02E6):
-    payload = iq.astype(np.complex64).view(np.float32).astype(">f4").tobytes()
+def vita_packet(sid, count, iq, cc=0x02E6, little=False):
+    fl = iq.astype(np.complex64).view(np.float32)
+    payload = fl.astype("<f4" if little else ">f4").tobytes()
     words = 7 + len(payload) // 4
     w0 = (1 << 28) | (1 << 27) | (1 << 22) | (1 << 20) | ((count & 0xF) << 16) | words
     hdr = struct.pack(">IIIIIII", w0, sid, 0x001C2D00, 0x534C0000 | cc, 0, 0, 0)
@@ -26,7 +27,8 @@ def vita_packet(sid, count, iq, cc=0x02E6):
 
 
 class FakeRadio:
-    def __init__(self, port):
+    def __init__(self, port, little=False):
+        self.little = little
         self.srv = socket.socket()
         self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.srv.bind(("127.0.0.1", port))
@@ -72,6 +74,8 @@ class FakeRadio:
         time.sleep(0.2)
         fs = 192000
         x = synth(fs, 25, [(-20000, 20, "CQ CQ DE I3ABC I3ABC K ", 1.0)], seed=3)
+        if self.little:      # come il 6600: ampiezze grandi, interi multipli di 16
+            x = (np.round(x.view(np.float32) * 1500 / 16) * 16).astype(np.float32).view(np.complex64)
         u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         # transitorio iniziale come sulla radio vera: pacchetti a 48 kHz con valori spuri
         rng = np.random.default_rng(0)
@@ -81,7 +85,7 @@ class FakeRadio:
         n, cnt = 1024, 0
         t0 = time.time()
         for i in range(0, len(x) - n, n):
-            u.sendto(vita_packet(self.sid, cnt, x[i:i + n]), ("127.0.0.1", self.udp_port))
+            u.sendto(vita_packet(self.sid, cnt, x[i:i + n], little=self.little), ("127.0.0.1", self.udp_port))
             cnt += 1
             # ritmo ~ 4x tempo reale per accorciare il test
             target = t0 + (i + n) / fs / 4
@@ -90,10 +94,9 @@ class FakeRadio:
                 time.sleep(dt)
 
 
-def test_controller_with_fake_radio():
-    port = 49920
+def test_controller_with_fake_radio(little=False, port=49920):
     flexapi.API_PORT = port
-    radio = FakeRadio(port)
+    radio = FakeRadio(port, little)
     cfg = Config()
     cfg.telnet_port = 0
     cfg.min_spot_snr = 3.0
@@ -117,6 +120,11 @@ def test_controller_with_fake_radio():
     assert any(c.startswith("display pan set") and "daxiq_channel=1" in c for c in radio.cmds)
 
 
+def test_controller_little_endian_radio():
+    test_controller_with_fake_radio(little=True, port=49921)
+
+
 if __name__ == "__main__":
     test_controller_with_fake_radio()
+    test_controller_little_endian_radio()
     print("OK")

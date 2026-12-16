@@ -24,7 +24,7 @@ rileva tutti i segnali CW nella banda coperta (fino a 192 kHz), li decodifica in
 
 1. Installa [Python 3.10+](https://www.python.org/downloads/) (con tkinter) e [Inno Setup 6](https://jrsoftware.org/isdl.php).
 2. Doppio clic su `build.bat`.
-3. L'installer è in `dist\FlexCWSkimmer-Setup-1.0.3.exe`.
+3. L'installer è in `dist\FlexCWSkimmer-Setup-1.0.4.exe`.
 
 **Opzione B – senza Windows, con GitHub**
 

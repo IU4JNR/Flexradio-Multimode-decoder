@@ -167,8 +167,9 @@ class FlexRadio:
 class IQReceiver:
     """Riceve pacchetti VITA-49 DAX IQ (float32 big-endian, I/Q interleaved)."""
 
-    def __init__(self, on_samples, port=0, warmup=3.0):
+    def __init__(self, on_samples, port=0, warmup=3.0, endian="auto"):
         self.on_samples = on_samples
+        self.fmt = endian if endian in ("be", "le") else None   # ordine byte dei float
         self.warmup = warmup            # secondi iniziali scartati (transitorio all'avvio dello stream)
         self.t_start = time.time()
         self.cc_lock = None             # class code del flusso stabile
@@ -192,6 +193,28 @@ class IQReceiver:
         self.maxabs = 0.0
         self._last = None
         self._run = False
+
+    @staticmethod
+    def _pick(payload):
+        """Sceglie big/little-endian: quella che da' valori finiti e di ampiezza sensata."""
+        n = len(payload) // 4
+        if n <= 0:
+            return None
+        b = bytes(payload[:n * 4])
+        with np.errstate(all="ignore"):
+            be = np.frombuffer(b, dtype=">f4").astype(np.float64)
+            le = np.frombuffer(b, dtype="<f4").astype(np.float64)
+
+        def rms(a):
+            return float(np.sqrt(np.mean(a * a))) if np.all(np.isfinite(a)) else None
+
+        rb, rl = rms(be), rms(le)
+        ok = lambda r: r is not None and 1e-9 < r < 1e9
+        if not ok(rb) and not ok(rl):
+            return None                      # silenzio o dati non decidibili: riprova col pacchetto dopo
+        if ok(rl) and not ok(rb):
+            return "le"
+        return "be"
 
     def start(self):
         self._run = True
@@ -239,8 +262,12 @@ class IQReceiver:
             n = len(payload) // 8 * 2
             if n <= 0:
                 continue
-            arr = np.frombuffer(payload, dtype=">f4", count=n).astype("<f4")
-            fin = np.isfinite(arr)
+            if self.fmt is None:
+                self.fmt = self._pick(payload)
+            dt = "<f4" if self.fmt == "le" else ">f4"
+            arr = np.frombuffer(payload, dtype=dt, count=n).astype("<f4")
+            with np.errstate(all="ignore"):
+                fin = np.isfinite(arr)
             self.tot += arr.size
             self.nz += int(np.count_nonzero(arr))
             self.bad += int(arr.size - np.count_nonzero(fin))

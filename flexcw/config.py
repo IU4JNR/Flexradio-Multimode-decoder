@@ -18,6 +18,7 @@ class Config:
     pan_id: str = ""
     band: str = ""
     invert_iq: bool = False
+    iq_endian: str = "auto"      # auto / be / le: ordine dei byte dei float IQ
     detect_db: float = 8.0      # soglia di rilevamento segnale (dB sul rumore)
     min_spot_snr: float = 6.0
     max_channels: int = 120

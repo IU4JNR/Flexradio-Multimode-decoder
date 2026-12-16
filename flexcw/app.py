@@ -55,7 +55,7 @@ class Controller:
 
         self.engine = SkimmerEngine(fs, center, cfg, self.spots.on_word)
         self.engine.start()
-        rx = IQReceiver(self._on_iq, warmup=self.warmup)
+        rx = IQReceiver(self._on_iq, warmup=self.warmup, endian=cfg.iq_endian)
         rx.start()
         self.rx = rx
         ch, port, lip = cfg.iq_channel, rx.port, radio.local_ip
@@ -127,7 +127,7 @@ class Controller:
             self.log(f"Diagnostica: flusso IQ: {rx.pkts} pacchetti ({rx.lost} persi), "
                      f"campioni non nulli {nzp:.1f}%, RMS {rms:.3g}, max {rx.maxabs:.3g}, "
                      f"non finiti {rx.bad}; scartati: {rx.warm_dropped} all'avvio, {rx.wrong_cc} di altro tipo; "
-                     f"class 0x{(rx.cc_lock or 0):04X}")
+                     f"class 0x{(rx.cc_lock or 0):04X}; formato float {({'be': 'big-endian', 'le': 'little-endian'}).get(rx.fmt, 'non ancora deciso')}")
             f = rx.first
             if first and f:
                 self.log(f"Diagnostica: primo pacchetto: tipo {f['ptype']}, class 0x{(f['cc'] or 0):04X}, "

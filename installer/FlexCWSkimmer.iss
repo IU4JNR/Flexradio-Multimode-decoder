@@ -2,7 +2,7 @@
 ; Compilare DOPO aver eseguito PyInstaller (vedi build.bat): richiede dist\FlexCWSkimmer\
 
 #define MyAppName "Flex CW Skimmer"
-#define MyAppVersion "1.0.3"
+#define MyAppVersion "1.0.4"
 #define MyAppExe "FlexCWSkimmer.exe"
 
 [Setup]

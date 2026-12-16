@@ -24,6 +24,7 @@ class SettingsDialog(tk.Toplevel):
         rows = [
             ("Nominativo (spotter)", "my_call", str),
             ("Sample rate DAX IQ (Hz)", "rate", int),
+            ("Ordine byte float IQ", "iq_endian", str),
             ("Canale DAX IQ", "iq_channel", int),
             ("Soglia rilevamento (dB)", "detect_db", float),
             ("SNR minimo per lo spot (dB)", "min_spot_snr", float),
@@ -38,6 +39,9 @@ class SettingsDialog(tk.Toplevel):
             if key == "rate":
                 w = ttk.Combobox(f, textvariable=v, width=12, state="readonly",
                                  values=["24000", "48000", "96000", "192000"])
+            elif key == "iq_endian":
+                w = ttk.Combobox(f, textvariable=v, width=12, state="readonly",
+                                 values=["auto", "be", "le"])
             else:
                 w = ttk.Entry(f, textvariable=v, width=14)
             w.grid(row=i, column=1, padx=(10, 0))
