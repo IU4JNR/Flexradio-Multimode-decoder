@@ -77,6 +77,8 @@ almeno 200 Hz (modificabile in Filtri spot) o passi la finestra anti-duplicati (
   o GIA' LAVORATO. Senza log importato lo stato resta vuoto.
 - Il beep avvisa quando compare un nuovo DXCC. "Solo nuovi" mostra solo quelli.
 - Esporta CSV / ADIF salva gli spot visibili.
+- "Cancella" elimina tutti gli spot (anche dal panadapter della radio) e azzera i timer e
+  la memoria anti-duplicati: i nominativi ancora in ascolto vengono spottati da capo.
 
 7. CLUSTER E SPOT SULLA RADIO
 -----------------------------

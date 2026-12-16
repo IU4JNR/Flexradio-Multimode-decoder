@@ -283,6 +283,22 @@ class Controller:
             self.cluster.broadcast(sp)
         self._radio_spot(sp)
 
+    def clear_spots(self):
+        """Cancella tutti gli spot e azzera timer e memoria anti-duplicati (anche sulla radio)."""
+        self.spots.seen.clear()
+        eng = self.engine
+        if eng:
+            with eng.lock:
+                for ch in eng.channels.values():
+                    ch.votes = {}
+                    ch.call = ""
+                    ch.ctx_calls = set()
+        if self.connected:
+            try:
+                self.radio.send("spot clear")
+            except Exception as e:
+                self.log(f"Cancellazione spot sulla radio fallita: {e}")
+
     def _touch(self, sp):
         """Nominativo gia' spottato ricevuto di nuovo: rinnova lo spot sulla radio (al massimo ogni 60 s)."""
         now = sp["heard"]

@@ -632,7 +632,7 @@ class App(tk.Tk):
         ent = ttk.Entry(flt, textvariable=self.f_text, width=16)
         ent.pack(side="left", padx=4)
         ent.bind("<KeyRelease>", lambda e: self._filters_changed())
-        ttk.Button(flt, text="Svuota", command=self._clear_spots).pack(side="right")
+        ttk.Button(flt, text="Cancella", command=self._clear_spots).pack(side="right")
         ttk.Button(flt, text="Esporta ADIF", command=lambda: self._export("adi")).pack(side="right", padx=4)
         ttk.Button(flt, text="Esporta CSV", command=lambda: self._export("csv")).pack(side="right", padx=4)
         ttk.Button(flt, text="Importa log ADIF…", command=self.import_adif).pack(side="right", padx=4)
@@ -918,7 +918,9 @@ class App(tk.Tk):
 
     def _clear_spots(self):
         self.spots_all.clear()
+        self.ctl.clear_spots()
         self._refresh_spots()
+        self._log("Spot cancellati, timer azzerati")
 
     def _selected_spot(self):
         sel = self.spot_tv.selection()

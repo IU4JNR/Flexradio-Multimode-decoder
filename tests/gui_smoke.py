@@ -92,6 +92,8 @@ app._expire_spots()
 assert len(app.spots_all) == n0 - 1, "max spot life non applicato"
 assert not any(s["call"] == "JA9OUT" for s in app.spots_all), "spot fuori bandplan!"
 print("spot:", [(s["call"], s["freq_khz"], s["entity"], s["status"]) for s in app.spots_all])
+app._clear_spots(); app.update()
+assert not app.spots_all and not app.ctl.spots.seen and not app.spot_tv.get_children()
 print("log:", app.log.get("1.0", "end").strip().splitlines()[-6:])
 app.ctl.disconnect()
 app.destroy()
