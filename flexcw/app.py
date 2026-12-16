@@ -87,6 +87,7 @@ class Controller:
         sidtxt = f"0x{sid:X}" if sid is not None else "?"
         log(f"Stream DAX IQ {sidtxt}: pan {pid}, {fs} Hz, centro {center/1e6:.4f} MHz")
         threading.Timer(6.0, self._watchdog_iq).start()
+        threading.Timer(15.0, self._watchdog_iq, args=(False,)).start()
         threading.Timer(20.0, self._watchdog_dsp).start()
         if cfg.telnet_port:
             try:
@@ -115,19 +116,32 @@ class Controller:
             time.sleep(0.1)
         return None
 
-    def _watchdog_iq(self):
+    def _watchdog_iq(self, first=True):
         rx = self.rx
         if not rx or not self.connected:
             return
         if rx.pkts > 0:
-            self.log(f"Diagnostica: flusso IQ OK ({rx.pkts} pacchetti, {rx.lost} persi)")
+            rms = (rx.sumsq / rx.tot) ** 0.5 if rx.tot else 0.0
+            nzp = 100.0 * rx.nz / rx.tot if rx.tot else 0.0
+            self.log(f"Diagnostica: flusso IQ: {rx.pkts} pacchetti ({rx.lost} persi), "
+                     f"campioni non nulli {nzp:.1f}%, RMS {rms:.3g}, max {rx.maxabs:.3g}, "
+                     f"non finiti {rx.bad}")
+            f = rx.first
+            if first and f:
+                self.log(f"Diagnostica: primo pacchetto: tipo {f['ptype']}, class 0x{(f['cc'] or 0):04X}, "
+                         f"{f['total']} byte (payload {f['plen']} = {f['plen'] // 8} campioni IQ)")
+                self.log("Diagnostica: header " + f["head"])
+                self.log("Diagnostica: primi valori big-endian " +
+                         " ".join(f"{v:.3g}" for v in f["be"]))
+                self.log("Diagnostica: primi valori little-endian " +
+                         " ".join(f"{v:.3g}" for v in f["le"]))
         elif rx.unmatched:
             self.log(f"Diagnostica: arrivano pacchetti con ID stream diverso da quello atteso: "
                      f"{', '.join('0x%X' % k for k in rx.seen)}. Riconnetti per riprovare.")
         else:
-            self.log("Diagnostica: NESSUN pacchetto IQ ricevuto in 6 s. Controlla il firewall di "
+            self.log("Diagnostica: NESSUN pacchetto IQ ricevuto. Controlla il firewall di "
                      "Windows (UDP in ingresso per FlexCWSkimmer.exe), che DAX IQ sia abilitato "
-                     "in SmartSDR e che PC e radio siano sulla stessa rete.")
+                     "e che PC e radio siano sulla stessa rete.")
 
     def _watchdog_dsp(self):
         eng = self.engine

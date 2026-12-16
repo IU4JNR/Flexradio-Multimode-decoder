@@ -179,6 +179,12 @@ class IQReceiver:
         self.lost = 0
         self.unmatched = 0
         self.seen = {}              # stream id -> pacchetti (anche quelli scartati)
+        self.first = None           # dettagli del primo pacchetto (diagnostica)
+        self.tot = 0                # float ricevuti
+        self.nz = 0                 # float diversi da zero
+        self.bad = 0                # float non finiti
+        self.sumsq = 0.0
+        self.maxabs = 0.0
         self._last = None
         self._run = False
 
@@ -204,7 +210,7 @@ class IQReceiver:
             r = vparse(data)
             if not r:
                 continue
-            _, sid, _, cnt, payload = r
+            ptype, sid, cc, cnt, payload = r
             if self.stream_id is not None and sid != self.stream_id:
                 self.unmatched += 1
                 self.seen[sid] = self.seen.get(sid, 0) + 1
@@ -217,4 +223,18 @@ class IQReceiver:
             if n <= 0:
                 continue
             arr = np.frombuffer(payload, dtype=">f4", count=n).astype("<f4")
+            fin = np.isfinite(arr)
+            self.tot += arr.size
+            self.nz += int(np.count_nonzero(arr))
+            self.bad += int(arr.size - np.count_nonzero(fin))
+            if fin.all():
+                a64 = arr.astype(np.float64)
+                self.sumsq += float(np.dot(a64, a64))
+                self.maxabs = max(self.maxabs, float(np.abs(a64).max()))
+            if self.first is None:
+                self.first = dict(
+                    ptype=ptype, cc=cc, plen=len(payload), total=len(data),
+                    head=bytes(data[:32]).hex(),
+                    be=[float(x) for x in arr[:6]],
+                    le=[float(x) for x in np.frombuffer(bytes(payload), dtype="<f4", count=6)])
             self.on_samples(arr.view(np.complex64))
