@@ -1,0 +1,49 @@
+; Inno Setup 6 - installer per SDRconnect CW Skimmer (1.0.0 beta)
+; Compilare DOPO PyInstaller: richiede dist\SDRconnectCWSkimmer\
+
+#define MyAppName "SDRconnect CW Skimmer"
+#define MyAppVersion "1.0.0-beta"
+#define MyAppExe "SDRconnectCWSkimmer.exe"
+
+[Setup]
+AppId={{7D3E91A4-52B8-4C60-A1F7-9B04C8E2D5A6}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppPublisher=SDRconnect CW Skimmer
+DefaultDirName={autopf}\{#MyAppName}
+DefaultGroupName={#MyAppName}
+DisableProgramGroupPage=yes
+OutputDir=..\dist
+OutputBaseFilename=SDRconnectCWSkimmer-Setup-{#MyAppVersion}
+Compression=lzma2/max
+SolidCompression=yes
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+PrivilegesRequired=admin
+WizardStyle=modern
+UninstallDisplayIcon={app}\icon.ico
+SetupIconFile=..\assets\icon.ico
+
+[Languages]
+Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+[Files]
+Source: "..\dist\SDRconnectCWSkimmer\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion createallsubdirs
+Source: "..\assets\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\docs\MANUALE_SDRCONNECT.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme
+Source: "..\docs\MANUALE.txt"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; IconFilename: "{app}\icon.ico"
+Name: "{autoprograms}\{#MyAppName} - Manuale"; Filename: "{app}\MANUALE_SDRCONNECT.txt"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; IconFilename: "{app}\icon.ico"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\{#MyAppExe}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+Type: files; Name: "{userappdata}\FlexCWSkimmer\config_sdrconnect.json"

@@ -13,6 +13,14 @@ rileva tutti i segnali CW nella banda coperta (fino a 192 kHz), li decodifica in
   a cui collegare N1MM+, DXLab, Logger32, Win-Test, ecc.
 - Pulsanti banda (160–10 m) per spostare il panadapter.
 
+## Edizione SDRconnect (1.0.0 beta)
+
+Versione separata per **SDRconnect** (SDRplay, 1.0.6 o successiva) che usa la sua WebSocket API (porta 5454) per IQ e controllo.
+Stessi decoder e funzioni (CW, RTTY, PSK, AMTOR/SITOR, PACTOR, riconoscimento automatico). Differenze: nessuno spot sulla radio,
+cluster telnet sulla porta 7301, sintonia sul VFO di SDRconnect, flusso IQ decimato a ~192 kHz.
+Compilazione: workflow **Build SDRconnect CW Skimmer (beta)** (tag `sdrconnect-v1.0.0-beta`), installer `SDRconnectCWSkimmer-Setup-1.0.0-beta.exe`.
+Beta: realizzata dalla documentazione pubblica dell'API e provata solo con un finto server (`tests/test_sdrconnect.py`).
+
 ## Novità 1.4.0
 
 - **AMTOR / SITOR** (FEC e ARQ, 100 baud) e **PACTOR-I** (100/200 baud, pacchetti validati dal CRC16).

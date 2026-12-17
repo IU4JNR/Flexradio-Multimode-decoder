@@ -146,3 +146,15 @@ class Config:
                 json.dump(asdict(self), f, indent=2)
         except Exception:
             pass
+
+
+@dataclass
+class SdrConfig(Config):
+    """Impostazioni dell'edizione SDRconnect (file separato, porta cluster diversa)."""
+    radio_ip: str = "127.0.0.1:5454"
+    telnet_port: int = 7301
+    spot_to_radio: bool = False
+
+    @staticmethod
+    def path():
+        return os.path.join(config_dir(), "config_sdrconnect.json")

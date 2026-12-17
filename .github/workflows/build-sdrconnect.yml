@@ -1,0 +1,62 @@
+name: Build SDRconnect CW Skimmer (beta)
+
+on:
+  push:
+    tags: ["sdrconnect-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag della release (es. sdrconnect-v1.0.0-beta): se non esiste viene creata (pre-release) e il Setup.exe viene allegato. Vuoto = solo artefatto."
+        required: false
+        default: "sdrconnect-v1.0.0-beta"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install websockets
+
+      - name: Self-test (DSP, digitali, SDRconnect)
+        run: |
+          python tests/test_dsp.py
+          python tests/test_digital.py
+          python tests/test_sdrconnect.py
+
+      - name: Build app with PyInstaller
+        run: pyinstaller --noconfirm --windowed --name SDRconnectCWSkimmer --icon assets/icon.ico --collect-submodules flexcw SDRconnectCWSkimmer.py
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build installer
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\SDRconnectCWSkimmer.iss'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SDRconnectCWSkimmer-Setup
+          path: dist/SDRconnectCWSkimmer-Setup-*.exe
+
+      - name: Attach installer to the release
+        if: ${{ inputs.tag != '' || startsWith(github.ref, 'refs/tags/') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $f = Get-ChildItem dist/SDRconnectCWSkimmer-Setup-*.exe | Select-Object -First 1
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -ne 0) { gh release create $env:TAG --target $env:GITHUB_SHA --prerelease --title "SDRconnect CW Skimmer 1.0.0 beta" --notes "SDRconnect CW Skimmer 1.0.0 beta - installer per Windows 10/11 (x64). Versione beta per SDRconnect 1.0.6+ (WebSocket API), non ancora provata con un RSP reale." }
+          gh release upload $env:TAG $f.FullName --clobber
