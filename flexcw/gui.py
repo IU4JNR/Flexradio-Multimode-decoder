@@ -11,7 +11,8 @@ import numpy as np
 
 from . import __version__, APP_NAME
 from .app import Controller
-from .bands import (BAND_ORDER, MODES, MODE_LABELS, default_plan, clean_plan, describe_ranges)
+from .bands import (BAND_ORDER, MODES, MODE_LABELS, default_plan, default_dig_plan, clean_plan, describe_ranges,
+                    active_plan)
 from .config import Config
 from .dxcc import Dxcc
 from .flexapi import discover
@@ -424,7 +425,7 @@ class DecoderWindow(tk.Toplevel):
         self.text_all = ""
         self.last_n = ch["rawn"]
         self.lost = False
-        self.title(f"CW {ch['freq'] / 1000:.2f} kHz")
+        self.title(f"{ch.get('mode', 'CW')} {ch['freq'] / 1000:.2f} kHz")
         self.configure(bg=DEC_BG)
         self.geometry(f"460x240+{app.winfo_rootx() + x}+{app.winfo_rooty() + y}")
         self.minsize(220, 100)
@@ -523,7 +524,7 @@ class DecoderWindow(tk.Toplevel):
             self.last_n = ch["rawn"]
             self._render()
         self.title(f"CW {ch['freq'] / 1000:.2f} kHz" + (f" · {ch['call']}" if ch["call"] else ""))
-        self.info.configure(text=f"{ch['freq'] / 1000:.2f} kHz · {ch['wpm']:.0f} WPM · "
+        self.info.configure(text=f"{ch['freq'] / 1000:.2f} kHz · {ch.get('mode', 'CW')} · {ch['wpm']:.0f} {'WPM' if ch.get('mode', 'CW') == 'CW' else 'Bd'} · "
                                  f"{ch['snr']:.0f} dB · Q {ch['good'] * 100:.0f}%")
 
 
@@ -541,6 +542,7 @@ class SettingsDialog(tk.Toplevel):
         self.v = {}
         self._tab_general(nb)
         self._tab_bandplan(nb)
+        self._tab_digital(nb)
         self._tab_filters(nb)
         self._tab_dxcc(nb)
         bar = ttk.Frame(self)
@@ -632,6 +634,37 @@ class SettingsDialog(tk.Toplevel):
         ttk.Button(f, text="Ripristina bandplan predefinito", command=self._reset_plan).grid(
             row=17, column=0, columnspan=4, sticky="w", pady=(4, 0))
 
+    def _tab_digital(self, nb):
+        f = ttk.Frame(nb, padding=14)
+        nb.add(f, text="RTTY / PSK")
+        ttk.Label(f, text="Modi digitali", font=FONT_B).grid(row=0, column=0, columnspan=4, sticky="w")
+        self._check(f, 1, "CW", "mode_cw")
+        self._check(f, 2, "RTTY", "mode_rtty")
+        self._check(f, 3, "PSK31", "mode_psk31")
+        self._check(f, 4, "PSK63", "mode_psk63")
+        self._check(f, 5, "RTTY inverti (scambia mark e space)", "rtty_reverse")
+        ttk.Label(f, text="Baud RTTY").grid(row=6, column=0, sticky="w", pady=(6, 0))
+        self.baud_v = tk.StringVar(value=self.cfg.rtty_baud)
+        ttk.Combobox(f, textvariable=self.baud_v, state="readonly", width=8,
+                     values=["auto", "45.45", "50", "75", "100"]).grid(row=6, column=1, sticky="w", pady=(6, 0))
+        ttk.Label(f, text="Bandplan digitale (kHz): RTTY/PSK non vengono mai decodificati fuori da questi limiti",
+                  style="Muted.TLabel").grid(row=7, column=0, columnspan=4, sticky="w", pady=(10, 2))
+        self.dig_v = {}
+        for r, band in enumerate(BAND_ORDER):
+            lo, hi = self.cfg.bandplan_dig[band]
+            ttk.Label(f, text=band, font=FONT_B).grid(row=8 + r, column=0, sticky="w", padx=4, pady=1)
+            a, b = tk.StringVar(value=f"{lo:g}"), tk.StringVar(value=f"{hi:g}")
+            ttk.Entry(f, textvariable=a, width=9).grid(row=8 + r, column=1, padx=4)
+            ttk.Entry(f, textvariable=b, width=9).grid(row=8 + r, column=2, padx=4)
+            self.dig_v[band] = (a, b)
+        ttk.Button(f, text="Ripristina predefiniti", command=self._reset_dig).grid(
+            row=18, column=0, columnspan=3, sticky="w", pady=(8, 0))
+
+    def _reset_dig(self):
+        for band, (lo, hi) in default_dig_plan().items():
+            self.dig_v[band][0].set(f"{lo:g}")
+            self.dig_v[band][1].set(f"{hi:g}")
+
     def _reset_plan(self):
         for band, (lo, hi) in default_plan().items():
             self.plan_v[band][0].set(f"{lo:g}")
@@ -707,6 +740,12 @@ class SettingsDialog(tk.Toplevel):
                 plan[band] = [self._num(a.get(), float, f"Bandplan {band} da"),
                               self._num(b.get(), float, f"Bandplan {band} a")]
             plan = clean_plan(plan)
+            dplan = {}
+            for band in BAND_ORDER:
+                a, b = self.dig_v[band]
+                dplan[band] = [self._num(a.get(), float, f"Bandplan digitale {band} da"),
+                               self._num(b.get(), float, f"Bandplan digitale {band} a")]
+            dplan = clean_plan(dplan, default_dig_plan())
             for band in BAND_ORDER:
                 c, d = self.seg_v[band]
                 if c.get().strip() or d.get().strip():
@@ -724,6 +763,8 @@ class SettingsDialog(tk.Toplevel):
         for k, v in new.items():
             setattr(cfg, k, v)
         cfg.bandplan, cfg.segments = plan, seg
+        cfg.bandplan_dig = dplan
+        cfg.rtty_baud = self.baud_v.get()
         cfg.decode_mode, cfg.slice_span = self.mode.get(), span
         cfg.sanitize()
         cfg.save()
@@ -737,12 +778,13 @@ SORT_KEYS = {
     "call": lambda s: s["call"], "freq": lambda s: s["freq_khz"],
     "band": lambda s: BAND_ORDER.index(s["band"]) if s.get("band") in BAND_ORDER else 99,
     "entity": lambda s: s.get("entity") or "~", "snr": lambda s: s["snr"], "qual": lambda s: s.get("quality", 0), "wpm": lambda s: s["wpm"],
+    "mode": lambda s: s.get("mode", "CW"),
     "status": lambda s: {NEW_DXCC: 0, NEW_BAND: 1, WORKED: 2}.get(s.get("status", ""), 3),
 }
 SPOT_COLS = (("utc", "UTC", 62, "center"), ("age", "Età", 56, "center"),
              ("call", "Nominativo", 120, "w"), ("freq", "kHz", 86, "e"), ("band", "Banda", 56, "center"),
              ("entity", "Paese", 200, "w"), ("status", "Stato", 120, "w"),
-             ("snr", "dB", 44, "center"), ("qual", "Q%", 44, "center"), ("wpm", "WPM", 50, "center"))
+             ("snr", "dB", 44, "center"), ("qual", "Q%", 44, "center"), ("mode", "Modo", 70, "center"), ("wpm", "WPM/Bd", 60, "center"))
 
 
 def fmt_age(sec):
@@ -826,12 +868,13 @@ class App(tk.Tk):
             self.band_btns[name] = b
         ttk.Label(bar, text="  Decodifica").pack(side="left", padx=(14, 4))
         self.mode_var = tk.StringVar(value=MODE_LABELS[self.cfg.decode_mode])
-        cb = ttk.Combobox(bar, textvariable=self.mode_var, state="readonly", width=18,
+        cb = ttk.Combobox(bar, textvariable=self.mode_var, state="readonly", width=14,
                           values=[MODE_LABELS[m] for m in MODES])
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", self._mode_changed)
+        self._build_modes_menu(bar)
         self.range_lbl = ttk.Label(bar, text="", style="Muted.TLabel")
-        self.range_lbl.pack(side="left", padx=10)
+        self.range_lbl.pack(side="left", padx=4)
         self.cursor_lbl = ttk.Label(bar, text="", font=FONT_MONO)
         self.cursor_lbl.pack(side="right")
         self.v_spec = tk.BooleanVar(value=self.cfg.show_spec)
@@ -876,6 +919,8 @@ class App(tk.Tk):
                           values=["Tutte"] + BAND_ORDER)
         fb.pack(side="left", padx=(4, 10))
         fb.bind("<<ComboboxSelected>>", lambda e: self._filters_changed())
+        self.f_cq = tk.BooleanVar(value=self.cfg.view_only_cq)
+        ttk.Checkbutton(flt, text="Solo CQ/TEST/QRZ", variable=self.f_cq, command=self._filters_changed).pack(side="left", padx=(0, 10))
         self.f_new = tk.BooleanVar(value=self.cfg.view_only_new)
         ttk.Checkbutton(flt, text="Solo nuovi", variable=self.f_new, command=self._filters_changed).pack(side="left", padx=(0, 10))
         ttk.Label(flt, text="Cerca").pack(side="left")
@@ -914,10 +959,10 @@ class App(tk.Tk):
 
         tab2 = ttk.Frame(nb)
         nb.add(tab2, text="Canali attivi")
-        cols = ("freq", "call", "snr", "wpm", "q", "text")
+        cols = ("freq", "call", "mode", "snr", "wpm", "q", "text")
         self.ch_tv = ttk.Treeview(tab2, columns=cols, show="headings")
-        for c, t, w, a in (("freq", "kHz", 90, "e"), ("call", "Call", 100, "center"), ("snr", "dB", 50, "center"),
-                           ("wpm", "WPM", 50, "center"), ("q", "Qualità", 70, "center"),
+        for c, t, w, a in (("freq", "kHz", 90, "e"), ("call", "Call", 100, "center"), ("mode", "Modo", 80, "center"),
+                           ("snr", "dB", 50, "center"), ("wpm", "WPM/Bd", 60, "center"), ("q", "Qualità", 70, "center"),
                            ("text", "Testo decodificato", 520, "w")):
             self.ch_tv.heading(c, text=t)
             self.ch_tv.column(c, width=w, anchor=a, stretch=(c == "text"))
@@ -1011,11 +1056,61 @@ class App(tk.Tk):
 
     def config_changed(self):
         self.mode_var.set(MODE_LABELS[self.cfg.decode_mode])
+        for k, v in self.mv.items():
+            v.set(bool(getattr(self.cfg, k)))
+        self.baud_var.set(self.cfg.rtty_baud)
+        self.rev_var.set(self.cfg.rtty_reverse)
+        self._modes_label()
         self.dxcc.auto_load(self.cfg.cty_path) if not self.dxcc.full else None
         if self.ctl.connected:
             self.ctl.apply_config()
         self._update_band_buttons()
         self._refresh_spots()
+
+    def _build_modes_menu(self, bar):
+        mb = ttk.Menubutton(bar, text="Modi", width=5)
+        m = tk.Menu(mb, tearoff=0, bg=PANEL2, fg=FG)
+        self.mv = {}
+        for key, label in (("mode_cw", "CW"), ("mode_rtty", "RTTY"), ("mode_psk31", "PSK31"),
+                           ("mode_psk63", "PSK63")):
+            v = tk.BooleanVar(value=bool(getattr(self.cfg, key)))
+            self.mv[key] = v
+            m.add_checkbutton(label=label, variable=v, command=self._modes_changed)
+        m.add_separator()
+        self.baud_var = tk.StringVar(value=self.cfg.rtty_baud)
+        for val, label in (("auto", "RTTY baud: automatico"), ("45.45", "RTTY baud: 45.45"),
+                           ("50", "RTTY baud: 50"), ("75", "RTTY baud: 75"), ("100", "RTTY baud: 100")):
+            m.add_radiobutton(label=label, variable=self.baud_var, value=val, command=self._modes_changed)
+        m.add_separator()
+        self.rev_var = tk.BooleanVar(value=self.cfg.rtty_reverse)
+        m.add_checkbutton(label="RTTY inverti (mark/space)", variable=self.rev_var, command=self._modes_changed)
+        mb["menu"] = m
+        mb.pack(side="left", padx=(6, 0))
+        self.modes_btn = mb
+        self._modes_label()
+
+    def _modes_label(self):
+        on = [l for k, l in (("mode_cw", "CW"), ("mode_rtty", "RTTY"), ("mode_psk31", "PSK31"),
+                             ("mode_psk63", "PSK63")) if getattr(self.cfg, k)]
+        self.modes_btn.configure(text="Modi")
+
+    def _modes_changed(self):
+        c = self.cfg
+        for k, v in self.mv.items():
+            setattr(c, k, bool(v.get()))
+        if not (c.mode_cw or c.mode_rtty or c.mode_psk31 or c.mode_psk63):
+            c.mode_cw = True
+            self.mv["mode_cw"].set(True)
+        c.rtty_baud, c.rtty_reverse = self.baud_var.get(), bool(self.rev_var.get())
+        c.save()
+        self._modes_label()
+        if self.ctl.engine:
+            with self.ctl.engine.lock:     # i canali digitali ripartono con le nuove impostazioni
+                for cid in [i for i, ch in self.ctl.engine.channels.items() if ch.mode != "CW"]:
+                    self.ctl.engine.channels.pop(cid)
+        if self.ctl.connected:
+            self.ctl.apply_config()
+        self._update_band_buttons()
 
     def _mode_changed(self, _e=None):
         rev = {v: k for k, v in MODE_LABELS.items()}
@@ -1032,7 +1127,7 @@ class App(tk.Tk):
         cur = None
         if self.ctl.engine:
             from .bands import band_of
-            cur = band_of(self.ctl.engine.center / 1000.0, self.cfg.bandplan)
+            cur = band_of(self.ctl.engine.center / 1000.0, active_plan(self.cfg))
         for n, b in self.band_btns.items():
             b.configure(style="BandOn.TButton" if n == cur else "Band.TButton")
         self._cur_band = cur
@@ -1104,6 +1199,7 @@ class App(tk.Tk):
             self.cfg.view_min_quality = self._q_filter()
             self.cfg.view_band = self.f_band.get()
             self.cfg.view_only_new = self.f_new.get()
+            self.cfg.view_only_cq = self.f_cq.get()
             self.cfg.save()
             self.destroy()
 
@@ -1129,6 +1225,8 @@ class App(tk.Tk):
             return False
         if self.f_new.get() and s.get("status") not in (NEW_DXCC, NEW_BAND):
             return False
+        if self.f_cq.get() and not s.get("cq"):
+            return False
         t = self.f_text.get().strip().upper()
         if t and t not in s["call"] and t not in (s.get("entity") or "").upper():
             return False
@@ -1145,7 +1243,7 @@ class App(tk.Tk):
     def _spot_values(self, s, now):
         return (time.strftime("%H:%M", time.gmtime(s["time"])), fmt_age(now - s.get("heard", s["time"])), s["call"],
                 f"{s['freq_khz']:.1f}", s.get("band") or "", s.get("entity") or "",
-                STATUS_LABEL.get(s.get("status", ""), ""), s["snr"], s.get("quality", ""), s["wpm"])
+                STATUS_LABEL.get(s.get("status", ""), ""), s["snr"], s.get("quality", ""), s.get("mode", "CW"), s["wpm"])
 
     def _refresh_spots(self):
         tv, now = self.spot_tv, time.time()
@@ -1166,7 +1264,7 @@ class App(tk.Tk):
         self.spots_all.insert(0, sp)
         del self.spots_all[3000:]
         self._refresh_spots()
-        self._log(f"SPOT {sp['call']} {sp['freq_khz']:.1f} kHz {sp['entity'] or '?'} {sp['snr']} dB {sp['wpm']} WPM"
+        self._log(f"SPOT {sp['call']} {sp['freq_khz']:.1f} kHz {sp['entity'] or '?'} {sp['snr']} dB {sp.get('mode', 'CW')} {sp['wpm']}"
                   + (f" [{STATUS_LABEL[sp['status']]}]" if sp.get("status") else ""))
         if sp.get("status") == NEW_DXCC and self.cfg.beep_new and self._passes(sp):
             self.bell()
@@ -1424,7 +1522,7 @@ class App(tk.Tk):
         tv = self.ch_tv
         tv.delete(*tv.get_children())
         for c in sorted(snap["channels"], key=lambda c: c["freq"]):
-            tv.insert("", "end", values=(f"{c['freq'] / 1000:.2f}", c["call"], f"{c['snr']:.0f}",
+            tv.insert("", "end", values=(f"{c['freq'] / 1000:.2f}", c["call"], c.get("mode", "CW"), f"{c['snr']:.0f}",
                                          f"{c['wpm']:.0f}", f"{c['good'] * 100:.0f}%", c["text"].strip()))
 
 

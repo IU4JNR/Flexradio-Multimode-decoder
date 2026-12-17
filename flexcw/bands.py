@@ -18,6 +18,19 @@ DEFAULT_PLAN = {
 }
 BAND_ORDER = list(DEFAULT_PLAN)
 
+# Limiti predefiniti (kHz) per RTTY/PSK: sono una proposta (zone digitali usuali), modificabili
+DEFAULT_DIGITAL_PLAN = {
+    "160m": [1838.0, 1843.0],
+    "80m": [3570.0, 3600.0],
+    "40m": [7035.0, 7060.0],
+    "30m": [10130.0, 10150.0],
+    "20m": [14070.0, 14099.0],
+    "17m": [18095.0, 18109.0],
+    "15m": [21070.0, 21110.0],
+    "12m": [24910.0, 24929.0],
+    "10m": [28070.0, 28150.0],
+}
+
 # Estremi "larghi" delle bande radioamatoriali (kHz): servono solo per assegnare la banda
 # ai nominativi importati da un log ADIF.
 WIDE_BANDS = {
@@ -42,9 +55,13 @@ def default_plan():
     return {b: list(v) for b, v in DEFAULT_PLAN.items()}
 
 
-def clean_plan(plan):
+def default_dig_plan():
+    return {b: list(v) for b, v in DEFAULT_DIGITAL_PLAN.items()}
+
+
+def clean_plan(plan, base=None):
     """Valida un bandplan {banda: [da, a]} (kHz). Le bande mancanti riprendono i valori predefiniti."""
-    out = default_plan()
+    out = default_plan() if base is None else {b: list(v) for b, v in base.items()}
     for band, lim in (plan or {}).items():
         if band not in out:
             continue
@@ -92,12 +109,13 @@ def _merge(ranges):
     return out
 
 
-def decode_ranges(cfg, center_hz, fs, slice_freqs_hz=()):
+def decode_ranges(cfg, center_hz, fs, slice_freqs_hz=(), plan=None, segments=True):
     """Finestre di decodifica [(da_Hz, a_Hz)] dentro la finestra IQ e dentro il bandplan.
 
     Restituisce (ranges, nota). Con una lista vuota non si decodifica nulla.
+    `plan` seleziona il bandplan (CW per default); per i modi digitali si passa quello digitale.
     """
-    plan = cfg.bandplan
+    plan = cfg.bandplan if plan is None else plan
     win = (center_hz - fs / 2.0, center_hz + fs / 2.0)
     mode = cfg.decode_mode
     note = ""
@@ -108,7 +126,7 @@ def decode_ranges(cfg, center_hz, fs, slice_freqs_hz=()):
         seg = _intersect((lo * 1e3, hi * 1e3), win)
         if seg:
             plan_hz[band] = seg
-    if mode == MODE_SEGMENT:
+    if mode == MODE_SEGMENT and segments:
         for band, seg in plan_hz.items():
             custom = cfg.segments.get(band)
             if custom:
@@ -146,3 +164,29 @@ def pan_center_for(band, plan, fs_hz):
     if hi - lo <= fs_hz * 0.92:
         return (lo + hi) / 2.0
     return lo + fs_hz * 0.48
+
+
+def digital_on(cfg):
+    return bool(getattr(cfg, "mode_rtty", False) or getattr(cfg, "mode_psk31", False)
+                or getattr(cfg, "mode_psk63", False))
+
+
+def all_ranges(cfg, center_hz, fs, slice_freqs_hz=()):
+    """(finestre CW, finestre digitali, nota). Ogni modo resta dentro il proprio bandplan."""
+    cw, note = [], ""
+    if getattr(cfg, "mode_cw", True):
+        cw, note = decode_ranges(cfg, center_hz, fs, slice_freqs_hz)
+    dig = []
+    if digital_on(cfg):
+        dig, n2 = decode_ranges(cfg, center_hz, fs, slice_freqs_hz, plan=cfg.bandplan_dig, segments=False)
+        note = note or n2
+    return cw, dig, note
+
+
+def active_plan(cfg):
+    """Bandplan che guida la scelta della banda: CW se attivo, altrimenti quello digitale."""
+    return cfg.bandplan if getattr(cfg, "mode_cw", True) or not digital_on(cfg) else cfg.bandplan_dig
+
+
+def mode_plan(cfg, mode):
+    return cfg.bandplan if mode == "CW" else cfg.bandplan_dig

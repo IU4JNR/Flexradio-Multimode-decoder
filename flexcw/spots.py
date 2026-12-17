@@ -35,6 +35,8 @@ class SpotManager:
         if len(w) < 4 or not CALL_RE.match(w):
             return
         ctx = any(x in CONTEXT for x in ch.words[-4:-1])
+        if any(x in ("CQ", "TEST", "QRZ") for x in ch.words[-4:-1]):
+            ch.cq_calls = getattr(ch, "cq_calls", set()) | {w}      # chi chiama CQ/TEST/QRZ
         ch.votes[w] = ch.votes.get(w, 0) + 1 + (1 if ctx else 0)
         if ctx:
             ch.ctx_calls = getattr(ch, "ctx_calls", set()) | {w}
@@ -50,7 +52,9 @@ class SpotManager:
             self._rej("SNR basso")
             return
         fk = ch.freq / 1000.0
-        band = band_of(fk, cfg.bandplan)
+        mode = getattr(ch, "mode_label", "CW")
+        kind = "CW" if getattr(ch, "mode", "CW") == "CW" else "DIG"
+        band = band_of(fk, cfg.bandplan if kind == "CW" else cfg.bandplan_dig)
         if band is None:
             self._rej("fuori bandplan")      # mai spot fuori dal bandplan
             return
@@ -75,12 +79,15 @@ class SpotManager:
         if cfg.spot_max_age > 0:
             window = min(window, cfg.spot_max_age * 60)     # dopo la scadenza lo spot puo' ricomparire
         if prev and abs(prev[0] - fk) * 1000.0 < cfg.dupe_hz and now - prev[1]["heard"] < window:
+            if w in getattr(ch, "cq_calls", ()):
+                prev[1]["cq"] = True
             prev[1]["heard"] = now          # la vita dello spot riparte dall'ultima decodifica
             if self.on_touch:
                 self.on_touch(prev[1])
             return
         ch.call = w
-        sp = dict(call=w, freq_khz=round(fk, 1), snr=int(round(ch.snr)),
+        sp = dict(call=w, freq_khz=round(fk, 1), snr=int(round(ch.snr)), mode=mode,
+                  cq=w in getattr(ch, "cq_calls", ()),
                        wpm=int(round(ch.wpm)), time=now, context=ch.text[-30:].strip(),
                        quality=int(round(ch.dec.quality * 100)), band=band, entity=ent.name if ent else "", cont=ent.cont if ent else "",
                        status=self.worked.status(ent, band) if ent else "", heard=now)
@@ -184,8 +191,10 @@ class ClusterServer:
     def broadcast(self, sp):
         utc = time.strftime("%H%M", time.gmtime(sp["time"]))
         spotter = (self.mycall + "-#:")
-        line = (f"DX de {spotter:<12}{sp['freq_khz']:>9.1f}  {sp['call']:<12} CW    "
-                f"{sp['snr']:>2} dB {sp['wpm']:>2} WPM CQ      {utc}Z\r\n").encode()
+        mode = sp.get("mode", "CW")
+        unit = "WPM" if mode == "CW" else "BAUD"
+        line = (f"DX de {spotter:<12}{sp['freq_khz']:>9.1f}  {sp['call']:<12} {mode.replace(' ', ''):<6}"
+                f"{sp['snr']:>2} dB {sp['wpm']:>2} {unit} CQ      {utc}Z\r\n").encode()
         with self.lock:
             for c in list(self.clients):
                 try:

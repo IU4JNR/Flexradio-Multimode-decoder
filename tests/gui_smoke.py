@@ -69,6 +69,14 @@ subprocess.run(["import", "-window", "root", out.rsplit(".", 1)[0] + "_help.png"
 for w in list(app.children.values()):
     if isinstance(w, __import__("tkinter").Toplevel):
         w.destroy()
+# menu Modi: attiva RTTY e PSK, scegli il baud
+app.mv["mode_rtty"].set(True); app.mv["mode_psk31"].set(True); app.baud_var.set("75")
+app._modes_changed()
+assert app.cfg.mode_rtty and app.cfg.mode_psk31 and app.cfg.rtty_baud == "75" and app.modes_btn.cget("text") == "Modi"
+app.mv["mode_cw"].set(False); app.mv["mode_rtty"].set(False); app.mv["mode_psk31"].set(False)
+app._modes_changed()
+assert app.cfg.mode_cw                       # almeno un modo resta attivo
+app.baud_var.set("auto"); app.mv["mode_rtty"].set(True); app._modes_changed()
 app._settings()
 for i in range(20):
     app.update(); time.sleep(0.05)
@@ -79,6 +87,7 @@ for i in range(20):
     app.update(); time.sleep(0.05)
 subprocess.run(["import", "-window", "root", base + "_set2.png"], check=False)
 nb.select(2)
+subprocess.run(["import", "-window", "root", base + "_set3.png"], check=False)
 for i in range(10):
     app.update(); time.sleep(0.05)
 nb.select(3)

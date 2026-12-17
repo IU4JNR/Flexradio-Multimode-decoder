@@ -1,7 +1,7 @@
 import json, os
 from dataclasses import dataclass, asdict, fields, field
 
-from .bands import default_plan, clean_plan, MODES
+from .bands import default_plan, default_dig_plan, clean_plan, MODES
 
 
 def config_dir():
@@ -37,6 +37,15 @@ class Config:
     segments: dict = field(default_factory=dict)   # banda -> [da, a] (modalita' segmento)
     slice_span: float = 3.0                  # kHz per lato intorno agli slice
 
+    # --- modi di decodifica ---
+    mode_cw: bool = True
+    mode_rtty: bool = False
+    mode_psk31: bool = False
+    mode_psk63: bool = False
+    rtty_baud: str = "auto"                  # auto / 45.45 / 50 / 75 / 100
+    rtty_reverse: bool = False               # scambia mark e space
+    bandplan_dig: dict = field(default_factory=default_dig_plan)   # limiti (kHz) per RTTY/PSK
+
     # --- qualita' degli spot ---
     min_spot_snr: float = 6.0
     min_quality: float = 0.50   # qualita' minima della decodifica (0..1)
@@ -65,6 +74,7 @@ class Config:
     view_min_quality: float = 0.0   # filtro di visualizzazione, % (0-100)
     view_band: str = "Tutte"
     view_only_new: bool = False
+    view_only_cq: bool = False  # mostra solo chi chiama CQ/TEST/QRZ
     beep_new: bool = True       # avviso sonoro per un nuovo Paese
 
     @staticmethod
@@ -99,6 +109,14 @@ class Config:
             self.bandplan = clean_plan(self.bandplan)
         except ValueError:
             self.bandplan = default_plan()
+        try:
+            self.bandplan_dig = clean_plan(self.bandplan_dig, default_dig_plan())
+        except ValueError:
+            self.bandplan_dig = default_dig_plan()
+        if self.rtty_baud not in ("auto", "45.45", "50", "75", "100"):
+            self.rtty_baud = "auto"
+        if not (self.mode_cw or self.mode_rtty or self.mode_psk31 or self.mode_psk63):
+            self.mode_cw = True
         if self.decode_mode not in MODES:
             self.decode_mode = "bandplan"
         seg = {}

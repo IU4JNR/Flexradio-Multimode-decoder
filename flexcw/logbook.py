@@ -149,14 +149,21 @@ def export_adif(spots, path, my_call=""):
                  _adif_field("QSO_DATE", time.strftime("%Y%m%d", t)),
                  _adif_field("TIME_ON", time.strftime("%H%M%S", t)),
                  _adif_field("FREQ", f"{s['freq_khz'] / 1000.0:.6f}"),
-                 _adif_field("MODE", "CW")]
+                 ]
+        m = s.get("mode", "CW")
+        if m.startswith("PSK"):
+            parts += [_adif_field("MODE", "PSK"), _adif_field("SUBMODE", m)]
+        elif m.startswith("RTTY"):
+            parts.append(_adif_field("MODE", "RTTY"))
+        else:
+            parts.append(_adif_field("MODE", "CW"))
         if s.get("band"):
             parts.append(_adif_field("BAND", s["band"]))
         if s.get("entity"):
             parts.append(_adif_field("COUNTRY", s["entity"]))
         if my_call:
             parts.append(_adif_field("STATION_CALLSIGN", my_call))
-        parts.append(_adif_field("COMMENT", f"Spot skimmer: {s['snr']} dB, {s['wpm']} WPM"))
+        parts.append(_adif_field("COMMENT", f"Spot skimmer: {s['snr']} dB, {s['wpm']} {'WPM' if m == 'CW' else 'Bd'}"))
         lines.append("".join(parts) + "<EOR>")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")

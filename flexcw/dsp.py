@@ -4,9 +4,12 @@ from collections import deque
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 from .morse import KeyDecoder
+from .digital import Ddc, RttyDecoder, PskMulti, plausible
 
 FRAME_RATE = 200.0       # frame/s per l'inviluppo (5 ms)
 BLOCK_FRAMES = 20        # frame per blocco (100 ms)
+MAX_DIG = 16             # canali digitali (RTTY/PSK) contemporanei
+RTTY_SEP_HZ = 170.0
 
 
 class Channel:
@@ -31,6 +34,22 @@ class Channel:
         self.rawn = 0            # caratteri grezzi emessi in totale
         self.votes = {}
         self.call = ""
+        self.mode = "CW"         # CW / RTTY / PSK
+        self.ddc = None          # convertitore in banda base (solo digitali)
+        self.dig = None          # decoder digitale
+        self.bin2 = None         # seconda riga (RTTY)
+        self.pl = 1.0            # frazione (EMA) di caratteri plausibili
+        self.nch = 0             # caratteri plausibili decodificati
+        self.since = t
+
+    @property
+    def mode_label(self):
+        if self.mode == "RTTY":
+            lab = self.dig.baud_label() if self.dig else ""
+            return "RTTY " + lab if lab and lab != "auto" else "RTTY"
+        if self.mode == "PSK":
+            return (self.dig.baud_label() if self.dig else "") or "PSK"
+        return "CW"
 
     @property
     def wpm(self):
@@ -54,9 +73,12 @@ class SkimmerEngine:
         self.win = np.hanning(n).astype(np.float32)
         self.norm = float(self.win.sum() ** 2)
         self.lock = threading.RLock()
-        self.ranges = None              # [(da_Hz, a_Hz)] finestre di decodifica; None = tutto
+        self.ranges = None              # [(da_Hz, a_Hz)] finestre CW; None = tutto
+        self.ranges_dig = []            # finestre dei modi digitali (RTTY/PSK)
         self.rows = deque(maxlen=200)   # righe di spettro (dB) per il waterfall
         self.valid = np.zeros(n, bool)
+        self.valid_cw = np.zeros(n, bool)
+        self.valid_dig = np.zeros(n, bool)
         self.channels = {}
         self._rebuild_valid()
         self._plock = threading.Lock()
@@ -79,26 +101,34 @@ class SkimmerEngine:
             self.blk = 0
             self.clock = 0.0
 
-    def _rebuild_valid(self):
-        """Bin in cui si puo' decodificare: dentro le finestre, lontano da bordi e spike DC."""
+    def _mask(self, ranges):
         n = self.N
         f = self.center + (np.arange(n) - n // 2) * self.df
-        if self.ranges is None:
+        if ranges is None:
             v = np.ones(n, bool)
         else:
             v = np.zeros(n, bool)
-            for lo, hi in self.ranges:
+            for lo, hi in ranges:
                 v |= (f >= lo) & (f <= hi)
         v[:int(0.04 * n)] = False
         v[int(0.96 * n):] = False
         v[n // 2 - 1:n // 2 + 2] = False         # spike DC
+        return v
+
+    def _rebuild_valid(self):
+        """Bin in cui si puo' decodificare: dentro le finestre, lontano da bordi e spike DC."""
+        vc, vd = self._mask(self.ranges), self._mask(self.ranges_dig)
         with self.lock:
-            self.valid = v
-            for cid in [i for i, c in self.channels.items() if not v[c.bin]]:
+            self.valid_cw, self.valid_dig = vc, vd
+            self.valid = vc | vd
+            for cid in [i for i, c in self.channels.items()
+                        if not (vd if c.mode != "CW" else vc)[c.bin]]:
                 self.channels.pop(cid)           # fuori dalle finestre: via
 
-    def set_ranges(self, ranges):
+    def set_ranges(self, ranges, dig="keep"):
         self.ranges = None if ranges is None else [(float(a), float(b)) for a, b in ranges]
+        if dig != "keep":
+            self.ranges_dig = [(float(a), float(b)) for a, b in (dig or [])]
         self._rebuild_valid()
 
     def flush(self):
@@ -108,7 +138,7 @@ class SkimmerEngine:
         self._buf = np.zeros(0, np.complex64)
         self.reset()
 
-    def set_center(self, hz, ranges="keep"):
+    def set_center(self, hz, ranges="keep", dig="keep"):
         changed = abs(hz - self.center) > 1.0
         if changed:
             self.center = float(hz)
@@ -116,7 +146,9 @@ class SkimmerEngine:
             self.rows.clear()
         if ranges != "keep":
             self.ranges = None if ranges is None else [(float(a), float(b)) for a, b in ranges]
-        if changed or ranges != "keep":
+        if dig != "keep":
+            self.ranges_dig = [(float(a), float(b)) for a, b in (dig or [])]
+        if changed or ranges != "keep" or dig != "keep":
             self._rebuild_valid()
 
     def drain_rows(self):
@@ -179,6 +211,7 @@ class SkimmerEngine:
         with self.lock:
             self.clock += self.step / self.fs
             self._update(P)
+            self._feed_dig(x[:self.step])
 
     def _noise_floor(self, a):
         w = 129
@@ -210,18 +243,22 @@ class SkimmerEngine:
         a, nf, N, t = self.avg, np.maximum(self.nf, 1e-20), self.N, self.clock
         thr = 10 ** (self.cfg.detect_db / 10)
         mx = np.maximum.reduce([np.roll(a, k) for k in (-2, -1, 1, 2)])
-        cand = np.where((a / nf > thr) & (a >= mx) & self.valid)[0]
+        cand = np.where((a / nf > thr) & (a >= mx) & self.valid_cw)[0]
         for k in [k for k, v in self.ignored.items() if v < t]:
             del self.ignored[k]
         for cid in self.dead:
             self.channels.pop(cid, None)
         self.dead = set()
+        self._detect_dig(a, nf, mx, thr)
         for b in cand:
             if any(abs(b - k) <= 2 for k in self.ignored):
                 continue
+            if any(c.mode != "CW" and c.bin - 2 <= b <= (c.bin2 if c.bin2 is not None else c.bin) + 2
+                   for c in self.channels.values()):
+                continue                                   # zona occupata da un canale digitale
             ch = None
             for c in self.channels.values():
-                if abs(c.bin - b) <= 2:
+                if c.mode == "CW" and abs(c.bin - b) <= 2:
                     ch = c
                     break
             if ch is None:
@@ -239,6 +276,7 @@ class SkimmerEngine:
             if self.cfg.afc or ch.afc is None:
                 self._afc_update(ch, a)
             ch.freq = self.center + (ch.afc - N // 2) * self.df
+        self._check_dig(t)
         for cid in [i for i, c in self.channels.items()
                     if t - c.last_seen > self.cfg.channel_timeout]:
             c = self.channels.pop(cid)
@@ -265,6 +303,8 @@ class SkimmerEngine:
     def _decode(self, P):
         nf = self.nf
         for ch in list(self.channels.values()):
+            if ch.mode != "CW":
+                continue
             b = ch.bin
             a = np.sqrt(P[:, b - 1:b + 2].sum(axis=1))
             top = float(np.partition(a, -3)[-3])
@@ -304,6 +344,153 @@ class SkimmerEngine:
             else:
                 ch.word += c
 
+    # ------------------------------------------------------------ modi digitali
+    def _dig_modes(self):
+        c = self.cfg
+        return (bool(getattr(c, "mode_rtty", False)), bool(getattr(c, "mode_psk31", False)),
+                bool(getattr(c, "mode_psk63", False)))
+
+    def _frac(self, a, b):
+        y0, y1, y2 = np.log(a[b - 1:b + 2] + 1e-30)
+        den = y0 - 2 * y1 + y2
+        return b + (0.0 if den == 0 else float(np.clip(0.5 * (y0 - y2) / den, -0.5, 0.5)))
+
+    def _detect_dig(self, a, nf, mx, thr):
+        rtty, p31, p63 = self._dig_modes()
+        if not (rtty or p31 or p63) or not self.valid_dig.any():
+            return
+        t, N = self.clock, self.N
+        sep = RTTY_SEP_HZ / self.df
+        cand = np.where((a / nf > thr) & (a >= mx) & self.valid_dig)[0]
+        dig = [c for c in self.channels.values() if c.mode != "CW"]
+        used = set()
+        # canali digitali esistenti: restano vivi finche' le loro righe sono presenti
+        for c in dig:
+            lo = c.bin
+            hi = c.bin2 if c.bin2 is not None else c.bin
+            ok = any(abs(int(b) - lo) <= 1 for b in cand) or any(abs(int(b) - hi) <= 1 for b in cand)
+            if ok:
+                c.last_seen = t
+                if c.mode == "RTTY":
+                    for key in ("bin", "bin2"):
+                        bb = getattr(c, key)
+                        w = a[bb - 1:bb + 2]
+                        nb = bb + int(np.argmax(w)) - 1
+                        if nb != bb and a[nb] > 1.3 * a[bb] and 3 <= nb < N - 3:
+                            setattr(c, key, nb)
+                    c.afc = 0.5 * (self._frac(a, c.bin) + self._frac(a, c.bin2))
+                else:
+                    if self.cfg.afc:
+                        self._afc_update(c, a)
+                c.freq = self.center + (c.afc - N // 2) * self.df
+            for b in cand:
+                if lo - 2 <= b <= hi + 2:
+                    used.add(int(b))
+        if len(dig) >= MAX_DIG:
+            return
+        for b in cand:
+            b = int(b)
+            if b in used or any(abs(b - k) <= 2 for k in self.ignored):
+                continue
+            if any(c.mode != "CW" and c.bin - 2 <= b <= (c.bin2 if c.bin2 is not None else c.bin) + 2
+                   for c in self.channels.values()):
+                continue
+            pair = None
+            if rtty:
+                for k in (int(np.floor(sep)), int(np.ceil(sep))):
+                    q = b + k
+                    if q + 2 >= N or not self.valid_dig[q]:
+                        continue
+                    r = a[q] / max(a[b], 1e-30)
+                    if (a[q] / nf[q] > 0.5 * thr and 0.2 < r < 5.0 and a[q] >= a[q - 1] and a[q] >= a[q + 1]
+                            and a[b + 1:q].min() < 0.8 * min(a[b], a[q])):
+                        pair = q
+                        break
+            if pair is not None:
+                f1, f2 = self._frac(a, b), self._frac(a, pair)
+                if abs((f2 - f1) * self.df - RTTY_SEP_HZ) > 40.0:
+                    pair = None
+            if pair is not None:
+                ch = Channel(b, t)
+                ch.mode, ch.bin2 = "RTTY", pair
+                ch.afc = 0.5 * (f1 + f2)
+                ch.freq = self.center + (ch.afc - N // 2) * self.df
+                ch.ddc = Ddc(self.fs)
+                ch.dig = RttyDecoder(self.ddc_rate(ch.ddc), getattr(self.cfg, "rtty_baud", "auto"),
+                                     bool(getattr(self.cfg, "rtty_reverse", False)))
+                ch.dec = ch.dig.stats
+                self.channels[ch.id] = ch
+                for cid in [i for i, c in self.channels.items() if c.mode == "CW" and b - 3 <= c.bin <= pair + 3]:
+                    self.channels.pop(cid)
+                continue
+            if p31 or p63:
+                if self.valid_cw[b] and getattr(self.cfg, "mode_cw", True):
+                    continue
+                bauds = tuple(x for x, on in ((31.25, p31), (62.5, p63)) if on)
+                ch = Channel(b, t)
+                ch.mode = "PSK"
+                ch.afc = self._frac(a, b)
+                ch.freq = self.center + (ch.afc - N // 2) * self.df
+                ch.ddc = Ddc(self.fs)
+                ch.dig = PskMulti(self.ddc_rate(ch.ddc), bauds)
+                ch.dec = ch.dig.stats
+                self.channels[ch.id] = ch
+
+    @staticmethod
+    def ddc_rate(ddc):
+        return ddc.fs2
+
+    def _check_dig(self, t):
+        """Scarta i canali digitali che non producono testo plausibile (rumore, portanti, CW)."""
+        for cid, c in list(self.channels.items()):
+            if c.mode == "CW":
+                continue
+            age = t - c.since
+            if c.nch < 4 and age > 12.0:
+                self.ignored[c.bin] = t + 30.0
+                self.channels.pop(cid)
+            elif c.nch >= 4 and c.rawn >= 12 and c.pl < 0.55:
+                self.ignored[c.bin] = t + 30.0
+                self.channels.pop(cid)
+
+    def _feed_dig(self, seg):
+        for c in [c for c in self.channels.values() if c.mode != "CW"]:
+            try:
+                bb = c.ddc.feed(seg, c.freq - self.center)
+                txt = c.dig.feed(bb)
+            except Exception:
+                import traceback
+                traceback.print_exc()
+                continue
+            b0, b1 = c.bin, (c.bin2 if c.bin2 is not None else c.bin)
+            pw = float(self.avg[b0 - 1:b1 + 2].sum()) if self.avg is not None else 0.0
+            nz = float(self.nf[b0 - 1:b1 + 2].sum()) if self.nf is not None else 1.0
+            c.snr = 10 * np.log10(max(pw / max(nz, 1e-30) - 1.0, 1e-3))
+            c.noise = nz
+            c.hi = pw
+            if txt:
+                self._text_dig(c, txt)
+            c.dec.q = max(0.0, min(1.0, c.dec.q * (0.3 + 0.7 * c.pl)))
+
+    def _text_dig(self, ch, txt):
+        txt = txt.upper()
+        for c in txt:
+            ch.pl = 0.97 * ch.pl + 0.03 * (1.0 if plausible(c) else 0.0)
+            if plausible(c) and c != " ":
+                ch.nch += 1
+        ch.raw = (ch.raw + txt)[-4000:]
+        ch.rawn += len(txt)
+        ch.text = (ch.text + txt)[-160:]
+        for c in txt:
+            if c == " ":
+                if ch.word:
+                    ch.words = (ch.words + [ch.word])[-12:]
+                    if self.on_word:
+                        self.on_word(ch, ch.word)
+                    ch.word = ""
+            elif plausible(c):
+                ch.word += c
+
     def debug(self):
         with self.lock:
             if self.avg is None or self.nf is None:
@@ -320,8 +507,11 @@ class SkimmerEngine:
             spec = (10 * np.log10(self.avg / self.norm + 1e-20)).astype(np.float32)
             chans = [dict(id=c.id, freq=c.freq, snr=c.snr, wpm=c.wpm, text=c.text[-48:],
                           call=c.call, good=c.dec.quality if c.dec else 0.0,
-                          raw=c.raw[-1500:], rawn=c.rawn)
+                          raw=c.raw[-1500:], rawn=c.rawn, mode=c.mode_label)
                      for c in self.channels.values()]
-            ranges = None if self.ranges is None else list(self.ranges)
+            if self.ranges is None:
+                ranges = None
+            else:
+                ranges = sorted(list(self.ranges) + list(self.ranges_dig))
         return dict(spec=spec, center=self.center, fs=self.fs, N=self.N, df=self.df,
                     ranges=ranges, channels=chans)

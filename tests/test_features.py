@@ -490,14 +490,14 @@ def test_slice_mode_and_tune_with_fake_radio():
     calls = {s["call"] for s in spots}
     ranges = list(ctl.ranges)
     ok = ctl.tune(14030.0)
-    refused = ctl.tune(14090.0)                                # fuori bandplan: non va inviata
+    refused = ctl.tune(14110.0)                                # fuori da entrambi i bandplan: non va inviata
     ctl.disconnect()
     print("spot:", calls, "ranges:", ranges)
     assert "I3ABC" in calls and "DL1XYZ" not in calls, calls
     assert ranges == [(14_027_000.0, 14_033_000.0)], ranges
     assert ok and not refused
     assert "slice tune 0 14.030000" in radio.cmds, radio.cmds
-    assert not any(c.startswith("slice tune 0 14.090") for c in radio.cmds)
+    assert not any(c.startswith("slice tune 0 14.110") for c in radio.cmds)
 
 
 def test_follows_band_change_from_radio():

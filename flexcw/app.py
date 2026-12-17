@@ -1,7 +1,7 @@
 """Controller: collega radio -> motore DSP -> spot (radio, cluster telnet, GUI)."""
 import threading
 import time
-from .bands import BAND_ORDER, decode_ranges, describe_ranges, pan_center_for, band_of
+from .bands import BAND_ORDER, all_ranges, describe_ranges, pan_center_for, band_of, active_plan
 from .dxcc import Dxcc
 from .flexapi import FlexRadio, IQReceiver
 from .dsp import SkimmerEngine
@@ -9,6 +9,10 @@ from .logbook import WorkedDB
 from .spots import SpotManager, ClusterServer
 
 BANDS = {b: None for b in BAND_ORDER}      # elenco bande per la GUI
+
+
+def _flex_mode(m):
+    return {"CW": "CW"}.get(m, "RTTY" if m.startswith("RTTY") else (m.replace(" ", "") if m else "CW"))
 
 
 class Controller:
@@ -258,13 +262,19 @@ class Controller:
         if not eng:
             return
         center = getattr(eng, "center_pending", eng.center)
-        ranges, note = decode_ranges(self.cfg, center, eng.fs, self.slice_freqs_hz())
-        changed = ranges != self.ranges or abs(center - eng.center) > 1.0
+        cw, dig, note = all_ranges(self.cfg, center, eng.fs, self.slice_freqs_hz())
+        ranges = sorted(cw + dig)
+        key = (cw, dig)
+        changed = key != getattr(self, "_rkey", None) or abs(center - eng.center) > 1.0
+        self._rkey = key
         eng.center_pending = center
-        eng.set_center(center, ranges)
+        eng.set_center(center, cw, dig)
         self.ranges, self.range_note = ranges, note
         if changed:
-            self.log("Decodifica: " + describe_ranges(ranges) + (f" ({note})" if note else ""))
+            txt = "CW " + describe_ranges(cw)
+            if dig:
+                txt += " | RTTY/PSK " + describe_ranges(dig)
+            self.log("Decodifica: " + txt + (f" ({note})" if note else ""))
 
     def apply_config(self):
         """Da chiamare dopo aver cambiato le impostazioni di bandplan/decodifica."""
@@ -272,9 +282,10 @@ class Controller:
 
     # ------------------------------------------------------------ azioni radio
     def go_band(self, name):
-        if not self.connected or name not in self.cfg.bandplan:
+        plan = active_plan(self.cfg)
+        if not self.connected or name not in plan:
             return
-        center = pan_center_for(name, self.cfg.bandplan, self.cfg.rate)
+        center = pan_center_for(name, plan, self.cfg.rate)
         bw = self.cfg.rate / 1e6
         for kind in ("pan", "panafall"):
             st, _ = self._cmd(f"display {kind} set {self.pan_id} center={center / 1e6:.6f} bandwidth={bw:.6f}")
@@ -292,7 +303,7 @@ class Controller:
     def _slice_to_band(self, name):
         """Cambiando banda sposta anche lo slice attivo: ultima frequenza usata su quella banda,
         altrimenti l'inizio della banda (+10 kHz, dentro il bandplan)."""
-        lo, hi = self.cfg.bandplan[name]
+        lo, hi = active_plan(self.cfg)[name]
         f = self.last_freq.get(name) or min(lo + 10.0, 0.5 * (lo + hi))
         if self.radio and any(d.get("in_use") != "0" for d in list(self.radio.slices.values())):
             self.tune(f)
@@ -304,7 +315,7 @@ class Controller:
         from .bands import in_plan
         if not self.connected:
             return False
-        if not in_plan(freq_khz, self.cfg.bandplan):
+        if not (in_plan(freq_khz, self.cfg.bandplan) or in_plan(freq_khz, self.cfg.bandplan_dig)):
             self.log(f"Sintonia rifiutata: {freq_khz:.1f} kHz e' fuori dal bandplan")
             return False
         cands = [(i, d) for i, d in self.radio.slices.items()
@@ -314,7 +325,7 @@ class Controller:
             return False
         cands.sort(key=lambda x: x[1].get("active") != "1")      # prima lo slice attivo
         idx = cands[0][0]
-        b = band_of(freq_khz, self.cfg.bandplan)
+        b = band_of(freq_khz, self.cfg.bandplan) or band_of(freq_khz, self.cfg.bandplan_dig)
         if b:
             self.last_freq[b] = freq_khz
         st, _ = self._cmd(f"slice tune {idx} {freq_khz / 1000.0:.6f}")
@@ -368,9 +379,9 @@ class Controller:
             life = self.cfg.spot_max_age * 60 if self.cfg.spot_max_age > 0 else self.cfg.spot_lifetime
             try:
                 sp["_ev"] = self.radio.send(
-                    f"spot add rx_freq={sp['freq_khz']/1000:.6f} callsign={sp['call']} mode=CW "
+                    f"spot add rx_freq={sp['freq_khz']/1000:.6f} callsign={sp['call']} mode={_flex_mode(sp.get('mode', 'CW'))} "
                     f"source=FlexCWSkimmer spotter_callsign={f(self.cfg.my_call)} "
-                    f"comment={f('%d dB %d WPM' % (sp['snr'], sp['wpm']))} "
+                    f"comment={f('%d dB %d %s' % (sp['snr'], sp['wpm'], 'WPM' if sp.get('mode', 'CW') == 'CW' else 'Bd'))} "
                     f"timestamp={int(sp['heard'])} lifetime_seconds={life}")
             except Exception as e:
                 self.log(f"Invio spot fallito: {e}")

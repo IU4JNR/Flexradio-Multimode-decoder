@@ -13,6 +13,15 @@ rileva tutti i segnali CW nella banda coperta (fino a 192 kHz), li decodifica in
   a cui collegare N1MM+, DXLab, Logger32, Win-Test, ecc.
 - Pulsanti banda (160–10 m) per spostare il panadapter.
 
+## Novità 1.3.0
+
+- **RTTY** a 45.45, 50, 75 e 100 baud, con **autoselezione del baud** o scelta manuale; opzione "inverti" mark/space.
+- **PSK31 e PSK63** (con scelta automatica del baud se sono attivi entrambi).
+- Menu **Modi** nella barra (CW, RTTY, PSK31, PSK63, baud RTTY) e scheda **RTTY / PSK** nelle impostazioni.
+- **Bandplan digitale** separato (modificabile): RTTY/PSK non vengono mai decodificati fuori dai suoi limiti. I valori predefiniti sono una proposta da verificare.
+- Colonna **Modo** negli spot e nei canali; il modo viene inviato alla radio, al cluster e scritto nell'ADIF.
+- I decoder digitali sono verificati con segnali sintetici (`tests/test_digital.py`); il collaudo su segnali reali va fatto in aria.
+
 ## Novità 1.2.0
 
 - **Riconoscimento del rumore**: qualità per canale (keying, lettere valide, E/T/I spurie, velocità plausibile); i canali rumorosi non mostrano testo né generano spot. Filtro "Qualità ≥" accanto all'SNR, colonna Q% negli spot.
@@ -45,7 +54,7 @@ rileva tutti i segnali CW nella banda coperta (fino a 192 kHz), li decodifica in
 
 1. Installa [Python 3.10+](https://www.python.org/downloads/) (con tkinter) e [Inno Setup 6](https://jrsoftware.org/isdl.php).
 2. Doppio clic su `build.bat`.
-3. L'installer è in `dist\FlexCWSkimmer-Setup-1.2.0.exe`.
+3. L'installer è in `dist\FlexCWSkimmer-Setup-1.3.0.exe`.
 
 **Opzione B – senza Windows, con GitHub**
 
@@ -75,6 +84,7 @@ flexcw/spots.py     validazione nominativi + cluster telnet
 flexcw/app.py       controller
 flexcw/gui.py       interfaccia Tk
 tests/test_dsp.py   collaudo con CW sintetico
+tests/test_digital.py   collaudo RTTY/PSK sintetici (decoder e motore)
 installer/          script Inno Setup
 ```
 
