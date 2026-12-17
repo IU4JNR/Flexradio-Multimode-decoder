@@ -1,8 +1,8 @@
-; Inno Setup 6 - installer per SDRconnect CW Skimmer (1.0.0 beta)
+; Inno Setup 6 - installer per SDRconnect CW Skimmer (1.0.1 beta)
 ; Compilare DOPO PyInstaller: richiede dist\SDRconnectCWSkimmer\
 
 #define MyAppName "SDRconnect CW Skimmer"
-#define MyAppVersion "1.0.0-beta"
+#define MyAppVersion "1.0.1-beta"
 #define MyAppExe "SDRconnectCWSkimmer.exe"
 
 [Setup]

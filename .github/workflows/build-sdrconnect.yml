@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag della release (es. sdrconnect-v1.0.0-beta): se non esiste viene creata (pre-release) e il Setup.exe viene allegato. Vuoto = solo artefatto."
+        description: "Tag della release (es. sdrconnect-v1.0.1-beta): se non esiste viene creata (pre-release) e il Setup.exe viene allegato. Vuoto = solo artefatto."
         required: false
-        default: "sdrconnect-v1.0.0-beta"
+        default: "sdrconnect-v1.0.1-beta"
 
 permissions:
   contents: write
@@ -61,5 +61,5 @@ jobs:
         run: |
           $f = Get-ChildItem dist/SDRconnectCWSkimmer-Setup-*.exe | Select-Object -First 1
           gh release view $env:TAG *> $null
-          if ($LASTEXITCODE -ne 0) { gh release create $env:TAG --target $env:GITHUB_SHA --prerelease --title "SDRconnect CW Skimmer 1.0.0 beta" --notes "SDRconnect CW Skimmer 1.0.0 beta - installer per Windows 10/11 (x64). Versione beta per SDRconnect 1.0.6+ (WebSocket API), non ancora provata con un RSP reale." }
+          if ($LASTEXITCODE -ne 0) { gh release create $env:TAG --target $env:GITHUB_SHA --prerelease --title "SDRconnect CW Skimmer 1.0.1 beta" --notes "SDRconnect CW Skimmer 1.0.1 beta - installer per Windows 10/11 (x64). Versione beta per SDRconnect 1.0.6+ (WebSocket API), non ancora provata con un RSP reale." }
           gh release upload $env:TAG $f.FullName --clobber
