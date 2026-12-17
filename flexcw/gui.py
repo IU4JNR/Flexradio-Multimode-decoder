@@ -32,6 +32,7 @@ MUTED = "#8b98a5"
 ACCENT = "#4cc2ff"
 GOOD = "#3fb950"
 WARN = "#e3b341"
+ORANGE = "#ff9f0a"
 BAD = "#f85149"
 LINE = "#2d3745"
 
@@ -343,7 +344,7 @@ class SpectrumView(ttk.Frame):
     def _draw_spec(self, snap, cols, lo, hi, W, span):
         cv, H = self.spec, self.SPEC_H
         cv.delete("all")
-        top, bot = 30, H - 16
+        top, bot = 38, H - 16
         # fasce fuori dalle finestre di decodifica
         ok = self.ok_cols
         x = 0
@@ -374,14 +375,19 @@ class SpectrumView(ttk.Frame):
         cv.create_line(*pts.tolist(), fill=ACCENT, width=1)
         # marcatori dei canali
         chans = sorted(snap["channels"], key=lambda c: c["freq"])
+        last_x = -999
         for i, c in enumerate(chans):
             if not (lo <= c["freq"] <= hi):
                 continue
             x = self._x(c["freq"])
             col = GOOD if c["call"] else WARN
             cv.create_line(x, top - 2, x, bot, fill=col)
-            label = c["call"] or f"{c['freq'] / 1000:.1f}"
-            cv.create_text(x + 2, 4 + (i % 3) * 8, text=label, fill=col, font=FONT_S, anchor="nw")
+            if x - last_x >= 46:                     # evita testi sovrapposti tra canali vicini
+                last_x = x
+                if c["call"]:
+                    cv.create_text(x + 2, 0, text=c["call"], fill=GOOD, font=FONT_S, anchor="nw")
+                cv.create_text(x + 2, 11, text=f"{c['freq'] / 1000:.2f}", fill=ORANGE, font=FONT_S, anchor="nw")
+                cv.create_text(x + 2, 22, text=c.get("mode", "CW"), fill=GOOD, font=FONT_S, anchor="nw")
             self.wf.delete(f"m{c['id']}")
             self.wf.create_line(x, 0, x, 8, fill=col, tags=f"m{c['id']}")
         if self.zoom:
@@ -874,7 +880,7 @@ class App(tk.Tk):
             self.band_btns[name] = b
         ttk.Label(bar, text="  Decodifica").pack(side="left", padx=(14, 4))
         self.mode_var = tk.StringVar(value=MODE_LABELS[self.cfg.decode_mode])
-        cb = ttk.Combobox(bar, textvariable=self.mode_var, state="readonly", width=14,
+        cb = ttk.Combobox(bar, textvariable=self.mode_var, state="readonly", width=12,
                           values=[MODE_LABELS[m] for m in MODES])
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", self._mode_changed)
