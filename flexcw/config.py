@@ -81,6 +81,16 @@ class Config:
     view_only_cq: bool = False  # mostra solo chi chiama CQ/TEST/QRZ
     beep_new: bool = True       # avviso sonoro per un nuovo Paese
 
+    # --- Reverse Beacon Network ---
+    rbn_enabled: bool = False
+    rbn_host: str = "telnet.reversebeacon.net"
+    rbn_port: int = 7000
+    rbn_from: str = "NA,SA,EU,AF,AS,OC,AN"   # continenti di chi spotta
+    rbn_to: str = "NA,SA,EU,AF,AS,OC,AN"     # continenti di chi viene spottato
+    rbn_min_snr: float = 0.0
+    rbn_band: str = "Tutte"
+    rbn_markers: bool = True                 # marcatori RBN sullo spettro
+
     @staticmethod
     def path():
         return os.path.join(config_dir(), "config.json")

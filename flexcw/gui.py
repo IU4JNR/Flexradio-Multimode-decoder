@@ -10,6 +10,7 @@ from tkinter import ttk, messagebox, filedialog
 import numpy as np
 
 from . import __version__, APP_NAME, SDRC_NAME, SDRC_VERSION
+from .rbn import RbnClient, CONTINENTS, CONT_NAMES, parse_conts, passes as rbn_passes
 from .app import Controller
 from .bands import (BAND_ORDER, MODES, MODE_LABELS, default_plan, default_dig_plan, clean_plan, describe_ranges,
                     active_plan)
@@ -131,6 +132,7 @@ class SpectrumView(ttk.Frame):
     def __init__(self, master, on_tune, on_motion):
         super().__init__(master)
         self.on_tune, self.on_motion = on_tune, on_motion
+        self.rbn_marks = []
         # panadapter e waterfall stanno in un pannello con separatore trascinabile
         self.pw = tk.PanedWindow(self, orient="vertical", sashwidth=6, sashrelief="flat",
                                  bg="#2a3340", borderwidth=0)
@@ -390,6 +392,15 @@ class SpectrumView(ttk.Frame):
                 cv.create_text(x + 2, 22, text=c.get("mode", "CW"), fill=GOOD, font=FONT_S, anchor="nw")
             self.wf.delete(f"m{c['id']}")
             self.wf.create_line(x, 0, x, 8, fill=col, tags=f"m{c['id']}")
+        last_x = -999
+        for f_hz, call in sorted(getattr(self, "rbn_marks", ())):
+            if not (lo <= f_hz <= hi):
+                continue
+            x = self._x(f_hz)
+            cv.create_line(x, bot - 10, x, bot, fill="#4cc9f0")
+            if x - last_x >= 56:
+                last_x = x
+                cv.create_text(x + 2, bot - 22, text=call, fill="#4cc9f0", font=FONT_S, anchor="nw")
         if self.zoom:
             fl, fh = self.full
             cv.create_text(W - 6, 6, text=f"Zoom ×{(fh - fl) / (hi - lo):.1f}", fill=WARN,
@@ -997,6 +1008,8 @@ class App(tk.Tk):
         self.ch_tv.bind("<Double-Button-1>", self._ch_dbl)
         self.ch_tv.bind("<Button-3>", self._ch_ctx)
 
+        self._build_rbn_tab(nb)
+
         tab3 = ttk.Frame(nb)
         nb.add(tab3, text="Log")
         self.log = tk.Text(tab3, state="disabled", wrap="word", bg=PANEL, fg=FG, insertbackground=FG,
@@ -1005,6 +1018,128 @@ class App(tk.Tk):
 
         self.footer = ttk.Label(self, text="", style="Muted.TLabel", padding=(10, 0, 10, 6))
         self.footer.pack(fill="x")
+
+    # ------------------------------------------------------------ RBN
+    RBN_COLS = (("utc", "UTC", 56, "center"), ("age", "Età", 52, "center"), ("call", "Spottato", 110, "w"),
+                ("cont", "Cont", 44, "center"), ("freq", "kHz", 84, "e"), ("band", "Banda", 52, "center"),
+                ("spotter", "Da (skimmer)", 110, "w"), ("scont", "Cont", 44, "center"), ("dir", "Direzione", 70, "center"),
+                ("entity", "Paese", 170, "w"), ("snr", "dB", 40, "center"), ("mode", "Modo", 56, "center"),
+                ("wpm", "WPM/Bd", 56, "center"))
+
+    def _build_rbn_tab(self, nb):
+        tab = ttk.Frame(nb)
+        nb.add(tab, text="Spot RBN")
+        cfg = self.cfg
+        bar = ttk.Frame(tab, padding=(6, 4))
+        bar.pack(fill="x")
+        self.rbn_on = tk.BooleanVar(value=cfg.rbn_enabled)
+        ttk.Checkbutton(bar, text="Mostra spot RBN", variable=self.rbn_on, command=self._rbn_toggle).pack(side="left")
+        ttk.Label(bar, text="  Min dB").pack(side="left")
+        self.rbn_snr = tk.StringVar(value=f"{cfg.rbn_min_snr:g}")
+        sp = ttk.Spinbox(bar, from_=0, to=60, increment=2, width=4, textvariable=self.rbn_snr, command=self._rbn_filters)
+        sp.pack(side="left", padx=4)
+        sp.bind("<KeyRelease>", lambda e: self._rbn_filters())
+        ttk.Label(bar, text="Banda").pack(side="left", padx=(8, 0))
+        self.rbn_band = tk.StringVar(value=cfg.rbn_band)
+        cb = ttk.Combobox(bar, textvariable=self.rbn_band, width=6, state="readonly", values=["Tutte"] + BAND_ORDER)
+        cb.pack(side="left", padx=4)
+        cb.bind("<<ComboboxSelected>>", lambda e: self._rbn_filters())
+        self.rbn_mk = tk.BooleanVar(value=cfg.rbn_markers)
+        ttk.Checkbutton(bar, text="Marcatori sullo spettro", variable=self.rbn_mk, command=self._rbn_filters).pack(side="left", padx=8)
+        self.rbn_status = ttk.Label(bar, text="", style="Muted.TLabel")
+        self.rbn_status.pack(side="right")
+        for attr, label, cur in (("rbn_from_v", "Lo spotta (continente dello skimmer):", cfg.rbn_from),
+                                 ("rbn_to_v", "Viene spottato (continente del segnale):", cfg.rbn_to)):
+            row = ttk.Frame(tab, padding=(6, 0))
+            row.pack(fill="x")
+            ttk.Label(row, text=label, width=38).pack(side="left")
+            sel = parse_conts(cur)
+            vars_ = {}
+            for c in CONTINENTS:
+                v = tk.BooleanVar(value=c in sel)
+                vars_[c] = v
+                ttk.Checkbutton(row, text=c, variable=v, command=self._rbn_filters).pack(side="left", padx=2)
+            setattr(self, attr, vars_)
+        self.rbn_all = []
+        tv = ttk.Treeview(tab, columns=[c[0] for c in self.RBN_COLS], show="headings", height=6)
+        for c, t, w, a in self.RBN_COLS:
+            tv.heading(c, text=t)
+            tv.column(c, width=w, anchor=a, stretch=(c == "entity"))
+        sb = ttk.Scrollbar(tab, orient="vertical", command=tv.yview)
+        tv.configure(yscrollcommand=sb.set)
+        tv.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        tv.tag_configure("cq", foreground="#9ad1ff")
+        tv.bind("<Double-Button-1>", self._rbn_dbl)
+        self.rbn_tv = tv
+        self.rbn_iid = {}
+        self.rbn_client = None
+        if cfg.rbn_enabled:
+            self.after(1500, self._rbn_start)
+
+    def _rbn_sync_cfg(self):
+        cfg = self.cfg
+        cfg.rbn_enabled = self.rbn_on.get()
+        cfg.rbn_from = ",".join(c for c, v in self.rbn_from_v.items() if v.get())
+        cfg.rbn_to = ",".join(c for c, v in self.rbn_to_v.items() if v.get())
+        try:
+            cfg.rbn_min_snr = float(self.rbn_snr.get().replace(",", "."))
+        except ValueError:
+            cfg.rbn_min_snr = 0.0
+        cfg.rbn_band = self.rbn_band.get()
+        cfg.rbn_markers = self.rbn_mk.get()
+
+    def _rbn_start(self):
+        if self.rbn_client is None:
+            self.rbn_client = RbnClient(self.cfg, self.dxcc, lambda m: self.q.put(("log", m)),
+                                        lambda sp: self.q.put(("rbn", sp)))
+        self.rbn_client.start()
+
+    def _rbn_toggle(self):
+        self._rbn_sync_cfg()
+        if self.cfg.rbn_enabled:
+            self._rbn_start()
+        elif self.rbn_client:
+            self.rbn_client.stop()
+            self._log("RBN disattivato")
+        self._refresh_rbn()
+
+    def _rbn_filters(self):
+        self._rbn_sync_cfg()
+        self._refresh_rbn()
+
+    def _rbn_visible(self):
+        return [s for s in self.rbn_all if rbn_passes(s, self.cfg)] if self.cfg.rbn_enabled else []
+
+    def _refresh_rbn(self):
+        tv, now = self.rbn_tv, time.time()
+        mx = self.cfg.spot_max_age
+        if mx > 0:
+            self.rbn_all[:] = [s for s in self.rbn_all if s["heard"] >= now - mx * 60]
+        rows = sorted(self._rbn_visible(), key=lambda s: -s["heard"])
+        tv.delete(*tv.get_children())
+        self.rbn_iid = {}
+        for s in rows[:500]:
+            vals = (time.strftime("%H:%M", time.gmtime(s["time"])), fmt_age(now - s["heard"]), s["call"], s.get("cont", ""),
+                    f"{s['freq_khz']:.1f}", s.get("band", ""), s.get("spotter", ""), s.get("spotter_cont", ""),
+                    f"{s.get('spotter_cont') or '?'}→{s.get('cont') or '?'}", s.get("entity", ""), s["snr"],
+                    s.get("mode", ""), s["wpm"])
+            iid = tv.insert("", "end", values=vals, tags=("cq",) if s.get("cq") else ())
+            self.rbn_iid[iid] = s
+        c = self.rbn_client
+        if not self.cfg.rbn_enabled:
+            self.rbn_status.configure(text="RBN spento")
+        else:
+            self.rbn_status.configure(text=f"{'connesso' if c and c.connected else 'in connessione…'} - "
+                                           f"{len(rows)}/{len(self.rbn_all)} spot")
+        self.view.rbn_marks = ([(s["freq_khz"] * 1000.0, s["call"]) for s in rows if s["band"]]
+                               if self.cfg.rbn_markers else [])
+
+    def _rbn_dbl(self, _e):
+        sel = self.rbn_tv.selection()
+        s = self.rbn_iid.get(sel[0]) if sel else None
+        if s:
+            self._tune(s["freq_khz"])
 
     # ------------------------------------------------------------ layout
     def _apply_layout(self, first=False):
@@ -1232,6 +1367,9 @@ class App(tk.Tk):
             self.cfg.view_band = self.f_band.get()
             self.cfg.view_only_new = self.f_new.get()
             self.cfg.view_only_cq = self.f_cq.get()
+            self._rbn_sync_cfg()
+            if self.rbn_client:
+                self.rbn_client.stop()
             self.cfg.save()
             self.destroy()
 
@@ -1484,6 +1622,9 @@ class App(tk.Tk):
                     self._log(val)
                 elif kind == "spot":
                     self._add_spot(val)
+                elif kind == "rbn":
+                    self.rbn_all.insert(0, val)
+                    del self.rbn_all[6000:]
                 elif kind == "unspot":
                     n = len(self.spots_all)
                     self.spots_all[:] = [s for s in self.spots_all if s is not val]
@@ -1544,6 +1685,8 @@ class App(tk.Tk):
             if self._tick_n % 5 == 0:
                 self._set_status()
                 self._update_band_buttons()
+        if self._tick_n % 10 == 0:
+            self._refresh_rbn()
         if self._tick_n % 5 == 0:
             self._expire_spots()
             now = time.time()

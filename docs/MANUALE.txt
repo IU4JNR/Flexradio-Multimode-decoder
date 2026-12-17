@@ -183,6 +183,18 @@ locale (porta 7300) a cui si possono collegare logger come N1MM, Log4OM, ecc.
 - Sintonia che non funziona: il doppio clic agisce sullo slice attivo, che deve esistere.
 - I file di configurazione sono in %APPDATA%\FlexCWSkimmer.
 
+SPOT RBN (Reverse Beacon Network)
+- Scheda "Spot RBN" (sotto il waterfall): spunta "Mostra spot RBN" per collegarti a telnet.reversebeacon.net:7000
+  (serve internet; il login usa il tuo nominativo di Impostazioni > Generale).
+- "Lo spotta": continenti dello skimmer che ha ricevuto il segnale (NA, SA, EU, AF, AS, OC, AN).
+  "Viene spottato": continente della stazione spottata. Esempio: W1WW spotta IU4JNR = NA -> EU: lascia solo NA
+  in "Lo spotta" e solo EU in "Viene spottato".
+- Altri filtri: dB minimi e banda. La colonna "Direzione" mostra continente spotter -> spottato.
+- "Marcatori sullo spettro" disegna in azzurro i nominativi RBN che cadono nella finestra visibile.
+- Doppio clic su uno spot per sintonizzare. Gli spot RBN non vengono inviati alla radio ne' al cluster locale.
+- La durata massima spot (Impostazioni) vale anche per gli spot RBN.
+
+Novita' 1.5.0 / SDR Connect MM decoder 1.1.0 beta: spot RBN con filtri per continente.
 Novita' 1.4.0: AMTOR/SITOR, PACTOR-I, riconoscimento automatico del modo, separazione delle parole
 CW incollate (EN/IT/radioamatori).
 Novita' 1.3.0: filtro "Solo CQ/TEST/QRZ", RTTY (45.45/50/75/100 baud, automatico o manuale), PSK31, PSK63, bandplan

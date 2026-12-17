@@ -13,15 +13,22 @@ rileva tutti i segnali CW nella banda coperta (fino a 192 kHz), li decodifica in
   a cui collegare N1MM+, DXLab, Logger32, Win-Test, ecc.
 - Pulsanti banda (160–10 m) per spostare il panadapter.
 
-## Edizione SDRconnect (1.0.1 beta)
+## Edizione SDRconnect (1.1.0 beta)
 
+- **1.1.0 beta**: spot dal Reverse Beacon Network (vedi sotto).
 - **1.0.1 beta**: avviso all'avvio sul Full IQ richiesto; nessun errore di invio dopo la disconnessione; disconnessione piu robusta. Nuova icona (sfondo bianco, sinusoide nera e scritta MMDEC).
 
 Versione separata per **SDRconnect** (SDRplay, 1.0.6 o successiva) che usa la sua WebSocket API (porta 5454) per IQ e controllo.
 Stessi decoder e funzioni (CW, RTTY, PSK, AMTOR/SITOR, PACTOR, riconoscimento automatico). Differenze: nessuno spot sulla radio,
 cluster telnet sulla porta 7301, sintonia sul VFO di SDRconnect, flusso IQ decimato a ~192 kHz.
-Compilazione: workflow **Build SDR Connect MM decoder (beta)** (tag `sdrconnect-v1.0.1-beta`), installer `SDRConnectMMDecoder-Setup-1.0.1-beta.exe`.
+Compilazione: workflow **Build SDR Connect MM decoder (beta)** (tag `sdrconnect-v1.1.0-beta`), installer `SDRConnectMMDecoder-Setup-1.1.0-beta.exe`.
 Beta: realizzata dalla documentazione pubblica dell'API; richiede il Full IQ abilitato in SDRconnect. Verificata con SDRconnect reale (1.0.12) e con un finto server (`tests/test_sdrconnect.py`).
+
+## Novità 1.5.0 (Flex) / 1.1.0 beta (SDR Connect MM decoder)
+
+- **Spot RBN** (Reverse Beacon Network, `telnet.reversebeacon.net:7000`): scheda "Spot RBN" con casella "Mostra spot RBN".
+- **Filtri per continente**: chi spotta (continente dello skimmer) e chi viene spottato. Esempio: W1WW spotta IU4JNR = NA→EU.
+  Filtri anche per banda e dB minimi; marcatori azzurri sullo spettro; doppio clic per sintonizzare.
 
 ## Novità 1.4.0
 
@@ -71,7 +78,7 @@ Beta: realizzata dalla documentazione pubblica dell'API; richiede il Full IQ abi
 
 1. Installa [Python 3.10+](https://www.python.org/downloads/) (con tkinter) e [Inno Setup 6](https://jrsoftware.org/isdl.php).
 2. Doppio clic su `build.bat`.
-3. L'installer è in `dist\FlexCWSkimmer-Setup-1.4.0.exe`.
+3. L'installer è in `dist\FlexCWSkimmer-Setup-1.5.0.exe`.
 
 **Opzione B – senza Windows, con GitHub**
 

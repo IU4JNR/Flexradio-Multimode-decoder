@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag della release (es. sdrconnect-v1.0.1-beta): se non esiste viene creata (pre-release) e il Setup.exe viene allegato. Vuoto = solo artefatto."
+        description: "Tag della release (es. sdrconnect-v1.1.0-beta): se non esiste viene creata (pre-release) e il Setup.exe viene allegato. Vuoto = solo artefatto."
         required: false
-        default: "sdrconnect-v1.0.1-beta"
+        default: "sdrconnect-v1.1.0-beta"
 
 permissions:
   contents: write
@@ -37,6 +37,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -X utf8 -u tests/test_sdrconnect.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -X utf8 -u tests/test_rbn.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build app with PyInstaller
         run: pyinstaller --noconfirm --windowed --name SDRConnectMMDecoder --icon assets/icon_sdrc.ico --collect-submodules flexcw SDRConnectMMDecoder.py
@@ -61,5 +63,5 @@ jobs:
         run: |
           $f = Get-ChildItem dist/SDRConnectMMDecoder-Setup-*.exe | Select-Object -First 1
           gh release view $env:TAG *> $null
-          if ($LASTEXITCODE -ne 0) { gh release create $env:TAG --target $env:GITHUB_SHA --prerelease --title "SDR Connect MM decoder 1.0.1 beta" --notes "SDR Connect MM decoder 1.0.1 beta - installer per Windows 10/11 (x64). Versione beta per SDRconnect 1.0.6+ (WebSocket API), non ancora provata con un RSP reale." }
+          if ($LASTEXITCODE -ne 0) { gh release create $env:TAG --target $env:GITHUB_SHA --prerelease --title "SDR Connect MM decoder 1.1.0 beta" --notes "SDR Connect MM decoder 1.1.0 beta - installer per Windows 10/11 (x64). Versione beta per SDRconnect 1.0.6+ (WebSocket API), non ancora provata con un RSP reale." }
           gh release upload $env:TAG $f.FullName --clobber
