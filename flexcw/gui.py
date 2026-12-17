@@ -820,7 +820,10 @@ class App(tk.Tk):
         self.minsize(1000, 700)
         apply_theme(self)
         try:
-            from .icon_data import ICON_PNG_B64
+            if edition == "sdrconnect":
+                from .icon_data_sdrc import ICON_PNG_B64
+            else:
+                from .icon_data import ICON_PNG_B64
             self._icon = tk.PhotoImage(data=ICON_PNG_B64)
             self.iconphoto(True, self._icon)
         except Exception:

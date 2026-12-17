@@ -39,7 +39,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build app with PyInstaller
-        run: pyinstaller --noconfirm --windowed --name SDRconnectCWSkimmer --icon assets/icon.ico --collect-submodules flexcw SDRconnectCWSkimmer.py
+        run: pyinstaller --noconfirm --windowed --name SDRconnectCWSkimmer --icon assets/icon_sdrc.ico --collect-submodules flexcw SDRconnectCWSkimmer.py
 
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress

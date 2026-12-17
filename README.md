@@ -15,7 +15,7 @@ rileva tutti i segnali CW nella banda coperta (fino a 192 kHz), li decodifica in
 
 ## Edizione SDRconnect (1.0.1 beta)
 
-- **1.0.1 beta**: avviso all'avvio sul Full IQ richiesto; nessun errore di invio dopo la disconnessione; disconnessione piu robusta.
+- **1.0.1 beta**: avviso all'avvio sul Full IQ richiesto; nessun errore di invio dopo la disconnessione; disconnessione piu robusta. Nuova icona (waterfall viola con scritta MMDEC).
 
 Versione separata per **SDRconnect** (SDRplay, 1.0.6 o successiva) che usa la sua WebSocket API (porta 5454) per IQ e controllo.
 Stessi decoder e funzioni (CW, RTTY, PSK, AMTOR/SITOR, PACTOR, riconoscimento automatico). Differenze: nessuno spot sulla radio,

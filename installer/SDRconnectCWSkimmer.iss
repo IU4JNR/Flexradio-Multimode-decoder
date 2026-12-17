@@ -21,8 +21,8 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
 WizardStyle=modern
-UninstallDisplayIcon={app}\icon.ico
-SetupIconFile=..\assets\icon.ico
+UninstallDisplayIcon={app}\icon_sdrc.ico
+SetupIconFile=..\assets\icon_sdrc.ico
 
 [Languages]
 Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
@@ -33,14 +33,14 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\dist\SDRconnectCWSkimmer\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion createallsubdirs
-Source: "..\assets\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\icon_sdrc.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\MANUALE_SDRCONNECT.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme
 Source: "..\docs\MANUALE.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; IconFilename: "{app}\icon.ico"
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; IconFilename: "{app}\icon_sdrc.ico"
 Name: "{autoprograms}\{#MyAppName} - Manuale"; Filename: "{app}\MANUALE_SDRCONNECT.txt"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; IconFilename: "{app}\icon.ico"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; IconFilename: "{app}\icon_sdrc.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyAppExe}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
