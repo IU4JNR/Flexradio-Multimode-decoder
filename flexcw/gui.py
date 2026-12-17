@@ -1565,7 +1565,7 @@ class App(tk.Tk):
 
 
 def _disclaimer_text():
-    return ("Per funzionare SDRconnect CW Skimmer richiede che in SDRconnect sia abilitato il FULL IQ "
+    return ("Per funzionare SDR Connect MM decoder richiede che in SDRconnect sia abilitato il FULL IQ "
             "(flusso IQ completo sulla WebSocket API, porta 5454).\n\n"
             "Prima di collegarti:\n"
             "  1. avvia il dispositivo in SDRconnect (Start);\n"
