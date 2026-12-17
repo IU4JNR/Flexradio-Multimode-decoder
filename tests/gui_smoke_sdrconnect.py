@@ -1,5 +1,6 @@
 """Fumo GUI dell'edizione SDRconnect: avvio, titolo, impostazioni, manuale, collegamento a un finto server."""
 import os, sys, time, tempfile
+os.environ["FLEXCW_NO_DISCLAIMER"] = "1"
 os.environ["APPDATA"] = tempfile.mkdtemp()
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))

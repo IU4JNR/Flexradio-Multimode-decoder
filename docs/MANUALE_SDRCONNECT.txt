@@ -1,3 +1,5 @@
+ATTENZIONE: serve il FULL IQ abilitato in SDRconnect (WebSocket API, porta 5454) e il dispositivo avviato (Start).
+
 SDRCONNECT CW SKIMMER 1.0.0 BETA - NOTE SPECIFICHE
 ==================================================
 Questa edizione usa SDRconnect (SDRplay, versione 1.0.6 o successiva) al posto della radio FlexRadio.

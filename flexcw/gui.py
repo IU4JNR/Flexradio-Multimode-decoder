@@ -843,6 +843,8 @@ class App(tk.Tk):
         self.ctl = Controller(self.cfg, lambda m: self.q.put(("log", m)),
                               lambda s: self.q.put(("spot", s)), self.dxcc, self.worked, self.master_db,
                               lambda s: self.q.put(("unspot", s)))
+        if edition == "sdrconnect":
+            self.after(600, self._disclaimer)
         self.spots_all = []
         self._snap = None
         self.decoders = []
@@ -1464,6 +1466,12 @@ class App(tk.Tk):
         self._set_status()
 
     # ------------------------------------------------------------ refresh
+    def _disclaimer(self):
+        import os
+        if os.environ.get("FLEXCW_NO_DISCLAIMER"):
+            return
+        messagebox.showwarning(SDRC_NAME + " - Full IQ richiesto", _disclaimer_text(), parent=self)
+
     def _tick(self):
         self._tick_n += 1
         try:
@@ -1551,6 +1559,16 @@ class App(tk.Tk):
         for c in sorted(snap["channels"], key=lambda c: c["freq"]):
             tv.insert("", "end", values=(f"{c['freq'] / 1000:.2f}", c["call"], c.get("mode", "CW"), f"{c['snr']:.0f}",
                                          f"{c['wpm']:.0f}", f"{c['good'] * 100:.0f}%", c["text"].strip()))
+
+
+def _disclaimer_text():
+    return ("Per funzionare SDRconnect CW Skimmer richiede che in SDRconnect sia abilitato il FULL IQ "
+            "(flusso IQ completo sulla WebSocket API, porta 5454).\n\n"
+            "Prima di collegarti:\n"
+            "  1. avvia il dispositivo in SDRconnect (Start);\n"
+            "  2. abilita la WebSocket API e il Full IQ nelle impostazioni;\n"
+            "  3. poi premi Connetti.\n\n"
+            "Senza Full IQ non arrivano campioni IQ e non viene decodificato nulla.")
 
 
 def main(edition="flex"):
