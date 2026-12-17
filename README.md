@@ -13,18 +13,7 @@ rileva tutti i segnali CW nella banda coperta (fino a 192 kHz), li decodifica in
   a cui collegare N1MM+, DXLab, Logger32, Win-Test, ecc.
 - Pulsanti banda (160–10 m) per spostare il panadapter.
 
-## Edizione SDRconnect (1.1.0 beta)
-
-- **1.1.0 beta**: spot dal Reverse Beacon Network (vedi sotto).
-- **1.0.1 beta**: avviso all'avvio sul Full IQ richiesto; nessun errore di invio dopo la disconnessione; disconnessione piu robusta. Nuova icona (sfondo bianco, sinusoide nera e scritta MMDEC).
-
-Versione separata per **SDRconnect** (SDRplay, 1.0.6 o successiva) che usa la sua WebSocket API (porta 5454) per IQ e controllo.
-Stessi decoder e funzioni (CW, RTTY, PSK, AMTOR/SITOR, PACTOR, riconoscimento automatico). Differenze: nessuno spot sulla radio,
-cluster telnet sulla porta 7301, sintonia sul VFO di SDRconnect, flusso IQ decimato a ~192 kHz.
-Compilazione: workflow **Build SDR Connect MM decoder (beta)** (tag `sdrconnect-v1.1.0-beta`), installer `SDRConnectMMDecoder-Setup-1.1.0-beta.exe`.
-Beta: realizzata dalla documentazione pubblica dell'API; richiede il Full IQ abilitato in SDRconnect. Verificata con SDRconnect reale (1.0.12) e con un finto server (`tests/test_sdrconnect.py`).
-
-## Novità 1.5.0 (Flex) / 1.1.0 beta (SDR Connect MM decoder)
+## Novità 1.5.0
 
 - **Spot RBN** (Reverse Beacon Network, `telnet.reversebeacon.net:7000`): scheda "Spot RBN" con casella "Mostra spot RBN".
 - **Filtri per continente**: chi spotta (continente dello skimmer) e chi viene spottato. Esempio: W1WW spotta IU4JNR = NA→EU.
@@ -117,3 +106,6 @@ installer/          script Inno Setup
 Il motore DSP è collaudato con segnali sintetici (`python tests/test_dsp.py`). Il collegamento alla radio
 usa i comandi SmartSDR API documentati (`stream create type=dax_iq`, `spot add`, ecc.) ma va verificato
 con la tua radio e versione di SmartSDR: in caso di rifiuto, il **Log** mostra la risposta esatta della radio.
+
+
+L'edizione per SDRconnect (SDR Connect MM decoder) e' ora un progetto separato: https://github.com/IU4JNR/MMSKM

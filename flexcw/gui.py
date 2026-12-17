@@ -9,12 +9,12 @@ from tkinter import ttk, messagebox, filedialog
 
 import numpy as np
 
-from . import __version__, APP_NAME, SDRC_NAME, SDRC_VERSION
+from . import __version__, APP_NAME
 from .rbn import RbnClient, CONTINENTS, CONT_NAMES, parse_conts, passes as rbn_passes
 from .app import Controller
 from .bands import (BAND_ORDER, MODES, MODE_LABELS, default_plan, default_dig_plan, clean_plan, describe_ranges,
                     active_plan)
-from .config import Config, SdrConfig
+from .config import Config
 from .dxcc import Dxcc
 from .flexapi import discover
 from .spots import CALL_RE
@@ -596,20 +596,17 @@ class SettingsDialog(tk.Toplevel):
         f = ttk.Frame(nb, padding=14)
         nb.add(f, text="Generale")
         self._row(f, 0, "Nominativo (spotter)", "my_call")
-        if self.app.edition != "sdrconnect":
-            self._row(f, 1, "Sample rate DAX IQ (Hz)", "rate", ["24000", "48000", "96000", "192000"])
-            self._row(f, 2, "Canale DAX IQ", "iq_channel", ["1", "2", "3", "4"])
-            self._row(f, 3, "Ordine byte dei float IQ", "iq_endian", ["auto", "be", "le"])
+        self._row(f, 1, "Sample rate DAX IQ (Hz)", "rate", ["24000", "48000", "96000", "192000"])
+        self._row(f, 2, "Canale DAX IQ", "iq_channel", ["1", "2", "3", "4"])
+        self._row(f, 3, "Ordine byte dei float IQ", "iq_endian", ["auto", "be", "le"])
         self._row(f, 4, "Soglia di rilevamento (dB)", "detect_db", hint="sul rumore")
         self._row(f, 5, "Porta cluster telnet", "telnet_port", hint="0 = disattivato")
         self._row(f, 6, "Durata massima spot (min, 0 = illimitata)", "spot_max_age",
                   hint="elenco e radio; poi lo spot sparisce")
         self._check(f, 7, "Inverti I/Q (se i segnali sono specchiati)", "invert_iq")
-        if self.app.edition != "sdrconnect":
-            self._check(f, 8, "Invia gli spot al panadapter della radio", "spot_to_radio")
+        self._check(f, 8, "Invia gli spot al panadapter della radio", "spot_to_radio")
         self._check(f, 9, "Avviso sonoro per un nuovo Paese", "beep_new")
-        self._check(f, 10, "Cambiando banda sposta anche il VFO" if self.app.edition == "sdrconnect"
-                    else "Cambiando banda sposta anche lo slice attivo", "band_moves_slice")
+        self._check(f, 10, "Cambiando banda sposta anche lo slice attivo", "band_moves_slice")
         ttk.Label(f, text="Rate, canale, endian e porta valgono alla prossima connessione.",
                   style="Muted.TLabel").grid(row=11, column=0, columnspan=3, sticky="w", pady=(10, 0))
 
@@ -822,24 +819,20 @@ def fmt_age(sec):
 
 
 class App(tk.Tk):
-    def __init__(self, edition="flex"):
+    def __init__(self):
         super().__init__()
-        self.edition = edition
-        self.brand = (SDRC_NAME, SDRC_VERSION) if edition == "sdrconnect" else (APP_NAME, __version__)
+        self.brand = (APP_NAME, __version__)
         self.title(f"{self.brand[0]} {self.brand[1]}")
         self.geometry("1280x900")
         self.minsize(1000, 700)
         apply_theme(self)
         try:
-            if edition == "sdrconnect":
-                from .icon_data_sdrc import ICON_PNG_B64
-            else:
-                from .icon_data import ICON_PNG_B64
+            from .icon_data import ICON_PNG_B64
             self._icon = tk.PhotoImage(data=ICON_PNG_B64)
             self.iconphoto(True, self._icon)
         except Exception:
             pass
-        self.cfg = (SdrConfig if edition == "sdrconnect" else Config).load()
+        self.cfg = Config.load()
         import re
         if re.fullmatch(r"\d+x\d+[+-]\d+[+-]\d+", self.cfg.win_geometry or ""):
             self.geometry(self.cfg.win_geometry)
@@ -850,15 +843,10 @@ class App(tk.Tk):
         self.master_db = MasterDB()
         self.master_db.auto_load(self.cfg.master_path)
         set_master(self.master_db)
-        if edition == "sdrconnect":
-            from .sdrconnect import SdrConnectController as Controller
-        else:
-            from .app import Controller
+        from .app import Controller
         self.ctl = Controller(self.cfg, lambda m: self.q.put(("log", m)),
                               lambda s: self.q.put(("spot", s)), self.dxcc, self.worked, self.master_db,
                               lambda s: self.q.put(("unspot", s)))
-        if edition == "sdrconnect":
-            self.after(600, self._disclaimer)
         self.spots_all = []
         self._snap = None
         self.decoders = []
@@ -881,12 +869,11 @@ class App(tk.Tk):
     def _build(self):
         top = ttk.Frame(self, padding=(10, 8, 10, 2))
         top.pack(fill="x")
-        ttk.Label(top, text="SDRconnect (host:porta)" if self.edition == "sdrconnect" else "Radio").pack(side="left")
+        ttk.Label(top, text="Radio").pack(side="left")
         self.ip = tk.StringVar(value=self.cfg.radio_ip)
         self.ip_cb = ttk.Combobox(top, textvariable=self.ip, width=26)
         self.ip_cb.pack(side="left", padx=(6, 4))
-        if self.edition != "sdrconnect":
-            ttk.Button(top, text="Cerca", command=self._discover).pack(side="left")
+        ttk.Button(top, text="Cerca", command=self._discover).pack(side="left")
         self.btn = ttk.Button(top, text="Connetti", style="Accent.TButton", command=self._toggle)
         self.btn.pack(side="left", padx=8)
         self.led = tk.Label(top, text="●", fg=MUTED, bg=BG, font=("Segoe UI", 14))
@@ -1188,7 +1175,7 @@ class App(tk.Tk):
         self.log.configure(state="disabled")
 
     def _help(self):
-        from .manual import MANUAL, SDRC_MANUAL
+        from .manual import MANUAL
         w = tk.Toplevel(self)
         w.title("Manuale - " + self.brand[0])
         w.configure(bg=BG)
@@ -1210,7 +1197,7 @@ class App(tk.Tk):
                     yscrollcommand=sb.set, borderwidth=0)
         t.pack(fill="both", expand=True)
         sb.config(command=t.yview)
-        t.insert("1.0", (SDRC_MANUAL + "\n\n" if self.edition == "sdrconnect" else "") + MANUAL)
+        t.insert("1.0", MANUAL)
         t.configure(state="disabled")
 
     def _settings(self):
@@ -1607,12 +1594,6 @@ class App(tk.Tk):
         self._set_status()
 
     # ------------------------------------------------------------ refresh
-    def _disclaimer(self):
-        import os
-        if os.environ.get("FLEXCW_NO_DISCLAIMER"):
-            return
-        messagebox.showwarning(SDRC_NAME + " - Full IQ richiesto", _disclaimer_text(), parent=self)
-
     def _tick(self):
         self._tick_n += 1
         try:
@@ -1707,15 +1688,5 @@ class App(tk.Tk):
                                          f"{c['wpm']:.0f}", f"{c['good'] * 100:.0f}%", c["text"].strip()))
 
 
-def _disclaimer_text():
-    return ("Per funzionare SDR Connect MM decoder richiede che in SDRconnect sia abilitato il FULL IQ "
-            "(flusso IQ completo sulla WebSocket API, porta 5454).\n\n"
-            "Prima di collegarti:\n"
-            "  1. avvia il dispositivo in SDRconnect (Start);\n"
-            "  2. abilita la WebSocket API e il Full IQ nelle impostazioni;\n"
-            "  3. poi premi Connetti.\n\n"
-            "Senza Full IQ non arrivano campioni IQ e non viene decodificato nulla.")
-
-
-def main(edition="flex"):
-    App(edition).mainloop()
+def main():
+    App().mainloop()
