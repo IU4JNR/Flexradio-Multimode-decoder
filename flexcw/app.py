@@ -12,7 +12,9 @@ BANDS = {b: None for b in BAND_ORDER}      # elenco bande per la GUI
 
 
 def _flex_mode(m):
-    return {"CW": "CW"}.get(m, "RTTY" if m.startswith("RTTY") else (m.replace(" ", "") if m else "CW"))
+    if m.startswith("RTTY"):
+        return "RTTY"
+    return m.replace(" ", "") if m else "CW"
 
 
 class Controller:
@@ -67,6 +69,7 @@ class Controller:
         fs = int(cfg.rate)
 
         self.engine = SkimmerEngine(fs, center, cfg, self.spots.on_word)
+        self.engine.on_info = self.log
         self._pan_logged = center
         self.update_ranges()
         self.engine.start()

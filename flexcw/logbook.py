@@ -155,6 +155,10 @@ def export_adif(spots, path, my_call=""):
             parts += [_adif_field("MODE", "PSK"), _adif_field("SUBMODE", m)]
         elif m.startswith("RTTY"):
             parts.append(_adif_field("MODE", "RTTY"))
+        elif m.startswith("AMTOR"):
+            parts.append(_adif_field("MODE", "AMTORFEC"))
+        elif m.startswith("PACTOR"):
+            parts.append(_adif_field("MODE", "PAC"))
         else:
             parts.append(_adif_field("MODE", "CW"))
         if s.get("band"):

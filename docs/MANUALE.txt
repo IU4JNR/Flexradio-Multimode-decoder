@@ -78,7 +78,9 @@ banda spostano il panadapter al centro del bandplan.
 
 4b. RTTY E PSK
 --------------
-Oltre al CW il programma decodifica RTTY (45.45, 50, 75 e 100 baud) e PSK31 / PSK63.
+Oltre al CW il programma decodifica RTTY (45.45, 50, 75 e 100 baud), PSK31 / PSK63, AMTOR / SITOR
+(modo A ARQ e modo B FEC) e PACTOR (livello I, 100 e 200 baud). PACTOR II/III/IV e G-TOR non sono
+supportati. AMTOR e SITOR sono lo stesso sistema (CCIR 476): una sola casella.
 - Si attivano dal menu "Modi" della barra principale (caselle CW, RTTY, PSK31, PSK63) o in
   Impostazioni -> RTTY / PSK. Di default e' attivo solo il CW. Puoi attivarne piu' d'uno.
 - RTTY: dal menu "Modi" scegli il baud, "automatico" oppure 45.45 / 50 / 75 / 100. In automatico il
@@ -87,6 +89,19 @@ Oltre al CW il programma decodifica RTTY (45.45, 50, 75 e 100 baud) e PSK31 / PS
   escono incomprensibili prova "RTTY inverti (mark/space)".
 - PSK31 e PSK63: con entrambi attivi il programma sceglie da solo il baud. Un segnale e' tenuto
   solo se produce testo plausibile, altrimenti viene scartato per 30 secondi.
+- AMTOR / SITOR: 100 baud, shift 170 Hz, codice a 7 bit (4 mark su 7). Il programma riconosce da solo
+  FEC (modo B, ogni carattere ripetuto) e ARQ (modo A, blocchi da 3 caratteri): nella colonna Modo
+  compare AMTOR-FEC o AMTOR-ARQ. Si ascolta il lato che trasmette i dati; in ARQ i blocchi ripetuti
+  su richiesta (RQ) vengono scartati. Anche qui la polarita' mark/space e' riconosciuta da sola.
+- PACTOR-I: pacchetti da 8 (100 baud) o 20 (200 baud) byte con header 0x55, stato e CRC16; i
+  pacchetti sono accettati solo se il CRC torna (il programma riconosce da solo la convenzione del CRC
+  e l'ordine dei bit). Si mostrano i pacchetti con testo ASCII; quelli compressi Huffman vengono saltati.
+- RICONOSCIMENTO AUTOMATICO: nel menu Modi la voce "Riconoscimento automatico del modo" attiva
+  tutti i modi con baud automatico. Su due toni distanti ~170-200 Hz il programma prova insieme RTTY,
+  AMTOR e PACTOR e si blocca su quello che produce dati validi (le prove strutturali, CRC e 4 mark su
+  7, battono il semplice framing RTTY; l'RTTY si decide dopo ~8 s); su una portante singola prova PSK31
+  e PSK63. Il modo riconosciuto compare nella colonna Modo e nel Log ("Riconosciuto ...").
+  Il CW resta limitato al suo bandplan, gli altri modi al bandplan digitale.
 - Bandplan digitale: RTTY e PSK vengono decodificati SOLO dentro i limiti del "Bandplan digitale"
   (Impostazioni -> RTTY / PSK), separato da quello CW. I valori predefiniti sono una proposta
   (zone digitali usuali) e vanno controllati e adattati al tuo bandplan:
@@ -118,6 +133,17 @@ Durata massima spot (Impostazioni -> Generale, predefinita 30 min, 0 = illimitat
 dall'ULTIMA decodifica del nominativo lo spot sparisce dalla tabella e scade anche sul panadapter della radio.
 Anti-duplicati: un nominativo gia' spottato non viene ripetuto, a meno che si sposti di
 almeno 200 Hz (modificabile in Filtri spot) o passi la finestra anti-duplicati (120 min).
+
+5a. PAROLE CW INCOLLATE (SPAZI MANCANTI)
+-----------------------------------------
+Spesso il CW perde gli spazi tra le parole. Il programma separa le parole decodificate con un
+euristico lessicale: abbreviazioni radioamatoriali (CQ, DE, DX, QRZ, TEST, TNX, FB, QSO, 599...) e
+vocabolari comuni di inglese e italiano. Esempi: CQDX -> CQ DX, CQDE -> CQ DE, QRZDE -> QRZ DE,
+TNXFBQSO -> TNX FB QSO, CQCQDEIU4JNRK -> CQ CQ DE IU4JNR K. Un nominativo valido isolato o una parola
+nota non viene mai spezzato; si spezza solo se TUTTI i pezzi sono noti (al massimo un frammento di 2
+caratteri ai bordi). Vale per testo, finestre flottanti e riconoscimento dei nominativi/contesto (CQ,
+DE). Con il master caricato "IU4JNRK" resta un call se il master lo conosce, altrimenti diventa
+IU4JNR K. Si disattiva in Impostazioni -> DXCC e log.
 
 5b. VERIFICA DEI NOMINATIVI E MASTER
 ------------------------------------
@@ -157,6 +183,8 @@ locale (porta 7300) a cui si possono collegare logger come N1MM, Log4OM, ecc.
 - Sintonia che non funziona: il doppio clic agisce sullo slice attivo, che deve esistere.
 - I file di configurazione sono in %APPDATA%\FlexCWSkimmer.
 
+Novita' 1.4.0: AMTOR/SITOR, PACTOR-I, riconoscimento automatico del modo, separazione delle parole
+CW incollate (EN/IT/radioamatori).
 Novita' 1.3.0: filtro "Solo CQ/TEST/QRZ", RTTY (45.45/50/75/100 baud, automatico o manuale), PSK31, PSK63, bandplan
 digitale, menu Modi, colonna Modo.
 Novita' 1.2.0 in breve: qualita' e filtro rumore (Q%), finestre regolabili, finestre di

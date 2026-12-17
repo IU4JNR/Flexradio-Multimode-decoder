@@ -13,6 +13,13 @@ rileva tutti i segnali CW nella banda coperta (fino a 192 kHz), li decodifica in
   a cui collegare N1MM+, DXLab, Logger32, Win-Test, ecc.
 - Pulsanti banda (160–10 m) per spostare il panadapter.
 
+## Novità 1.4.0
+
+- **AMTOR / SITOR** (FEC e ARQ, 100 baud) e **PACTOR-I** (100/200 baud, pacchetti validati dal CRC16).
+- **Riconoscimento automatico del modo**: prova RTTY, AMTOR, PACTOR, PSK31/63 e si blocca su quello che produce dati validi.
+- **Parole CW incollate**: euristica con abbreviazioni radioamatoriali e vocabolari EN/IT (CQDX → CQ DX, QRZDE → QRZ DE).
+- PACTOR II/III/IV e G-TOR non sono supportati. I decoder sono verificati solo con segnali sintetici.
+
 ## Novità 1.3.0
 
 - **RTTY** a 45.45, 50, 75 e 100 baud, con **autoselezione del baud** o scelta manuale; opzione "inverti" mark/space.
@@ -54,7 +61,7 @@ rileva tutti i segnali CW nella banda coperta (fino a 192 kHz), li decodifica in
 
 1. Installa [Python 3.10+](https://www.python.org/downloads/) (con tkinter) e [Inno Setup 6](https://jrsoftware.org/isdl.php).
 2. Doppio clic su `build.bat`.
-3. L'installer è in `dist\FlexCWSkimmer-Setup-1.3.0.exe`.
+3. L'installer è in `dist\FlexCWSkimmer-Setup-1.4.0.exe`.
 
 **Opzione B – senza Windows, con GitHub**
 

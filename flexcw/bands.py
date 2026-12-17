@@ -166,15 +166,19 @@ def pan_center_for(band, plan, fs_hz):
     return lo + fs_hz * 0.48
 
 
+def mode_on(cfg, name):
+    """Modo attivo: acceso a mano oppure perche' il riconoscimento automatico li prova tutti."""
+    return bool(getattr(cfg, "mode_auto", False) or getattr(cfg, "mode_" + name, name == "cw"))
+
+
 def digital_on(cfg):
-    return bool(getattr(cfg, "mode_rtty", False) or getattr(cfg, "mode_psk31", False)
-                or getattr(cfg, "mode_psk63", False))
+    return any(mode_on(cfg, k) for k in ("rtty", "psk31", "psk63", "amtor", "pactor"))
 
 
 def all_ranges(cfg, center_hz, fs, slice_freqs_hz=()):
     """(finestre CW, finestre digitali, nota). Ogni modo resta dentro il proprio bandplan."""
     cw, note = [], ""
-    if getattr(cfg, "mode_cw", True):
+    if mode_on(cfg, "cw"):
         cw, note = decode_ranges(cfg, center_hz, fs, slice_freqs_hz)
     dig = []
     if digital_on(cfg):
@@ -185,7 +189,7 @@ def all_ranges(cfg, center_hz, fs, slice_freqs_hz=()):
 
 def active_plan(cfg):
     """Bandplan che guida la scelta della banda: CW se attivo, altrimenti quello digitale."""
-    return cfg.bandplan if getattr(cfg, "mode_cw", True) or not digital_on(cfg) else cfg.bandplan_dig
+    return cfg.bandplan if mode_on(cfg, "cw") or not digital_on(cfg) else cfg.bandplan_dig
 
 
 def mode_plan(cfg, mode):

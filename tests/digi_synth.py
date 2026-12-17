@@ -83,3 +83,82 @@ def psk_iq(text, baud, fs, f_center, rng=None, snr_db=None, lead=40, tail=40):
     v = prev[k] * c + sym[k] * (1 - c)
     x = v * np.exp(2j * np.pi * f_center * t / fs)
     return _noise(x, rng, snr_db)
+
+
+# ---------------------------------------------------------------- AMTOR / SITOR / PACTOR
+from flexcw.digital import (CCIR_ENCODE_L, CCIR_ENCODE_F, CCIR_LTRS, CCIR_FIGS, CCIR_ALPHA, CCIR_BETA,
+                            _crc16)
+
+
+def fsk_bits_iq(bits, baud, fs, f_center, shift, reverse=False, lead=40, tail=40):
+    """FSK a fase continua da una lista di bit (1 = mark = tono basso salvo reverse)."""
+    allb = [1] * lead + list(bits) + [1] * tail
+    n = int(len(allb) * fs / baud) + 1
+    k = np.minimum((np.arange(n) * baud / fs).astype(int), len(allb) - 1)
+    b = np.array(allb)[k]
+    lo, hi = -shift / 2, shift / 2
+    f = np.where(b == 1, hi if reverse else lo, lo if reverse else hi)
+    return np.exp(2j * np.pi * np.cumsum(f_center + f) / fs).astype(np.complex64)
+
+
+def ccir_codes(text):
+    out, figs = [], False
+    for c in text:
+        if c in CCIR_ENCODE_L and c != "\r":
+            if figs:
+                out.append(CCIR_LTRS); figs = False
+            out.append(CCIR_ENCODE_L[c])
+        elif c in CCIR_ENCODE_F:
+            if not figs:
+                out.append(CCIR_FIGS); figs = True
+            out.append(CCIR_ENCODE_F[c])
+    return out
+
+
+def code_bits(code):
+    return [(code >> k) & 1 for k in range(6, -1, -1)]
+
+
+def amtor_fec_bits(text, idle=12):
+    c = [CCIR_BETA] * idle + ccir_codes(text) + [CCIR_BETA] * 12
+    n = len(c)
+    slots = []
+    for k in range(2 * n + 12):
+        if k % 2 == 0:
+            slots.append(c[k // 2] if k // 2 < n else CCIR_BETA)
+        else:
+            m = (k - 1) // 2 - 2
+            slots.append(c[m] if 0 <= m < n else CCIR_ALPHA)
+    return [b for s in slots for b in code_bits(s)]
+
+
+def amtor_arq_bits(text, rng, idle=6):
+    c = [CCIR_BETA] * (3 * idle) + ccir_codes(text)
+    while len(c) % 3:
+        c.append(CCIR_BETA)
+    bits = []
+    for i in range(0, len(c), 3):
+        for x in c[i:i + 3]:
+            bits += code_bits(x)
+        bits += list(rng.integers(0, 2, 24))          # pausa: risposta dell'altra stazione / rumore
+    return bits
+
+
+def pactor_frames_bits(text, baud, rng, var=(True, 0xFFFF, 0xFFFF, 0, True, True), repeat_first=True):
+    refl, init, xo, order, lsb, with_status = var
+    nd = 8 if baud < 150 else 20
+    gap = 29 if nd == 8 else 58
+    data = [ord(c) for c in text]
+    while len(data) % nd:
+        data.append(32)
+    bits = []
+    for i in range(0, len(data), nd):
+        d = data[i:i + nd]
+        st = (i // nd) % 4
+        crc = _crc16(bytes(d + ([st] if with_status else [])), refl, init, xo)
+        c1, c2 = (crc & 255, crc >> 8) if order == 0 else (crc >> 8, crc & 255)
+        for byte in d + [st, c1, c2]:
+            bits += [(byte >> k) & 1 if lsb else (byte >> (7 - k)) & 1 for k in range(8)]
+        bits = bits[:len(bits) - 8 * (nd + 3)] + [0, 1, 0, 1, 0, 1, 0, 1] + bits[len(bits) - 8 * (nd + 3):]
+        bits += list(rng.integers(0, 2, gap))
+    return bits

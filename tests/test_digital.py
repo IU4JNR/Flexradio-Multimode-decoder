@@ -4,7 +4,8 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 from flexcw.digital import Ddc, RttyDecoder, PskDecoder, VARI_DECODE, VARI_ENCODE, BaudotDecoder
-from digi_synth import rtty_iq, psk_iq, baudot_codes
+from digi_synth import (rtty_iq, psk_iq, baudot_codes, fsk_bits_iq, amtor_fec_bits, amtor_arq_bits,
+                        pactor_frames_bits)
 
 TEXT = "CQ CQ DE IU4JNR IU4JNR K"
 FS = 2000.0
@@ -228,6 +229,124 @@ def test_cq_flag_on_spots():
     sm.on_word(b, "I3ABC")
     d = {s["call"]: s["cq"] for s in out}
     assert d == {"IU4JNR": True, "I3ABC": False}, d
+
+
+def test_amtor_fec_and_arq_baseband():
+    from flexcw.digital import AmtorDecoder
+    rng = np.random.default_rng(11)
+    text = "CQ CQ CQ DE IU4JNR IU4JNR PSE K " * 3
+    for kind, bits in (("FEC", amtor_fec_bits(text)), ("ARQ", amtor_arq_bits(text, rng))):
+        for rev in (False, True):
+            x = fsk_bits_iq(bits, 100.0, FS, 7.0, 170.0, reverse=rev)
+            x = x + (0.08 * (rng.normal(size=len(x)) + 1j * rng.normal(size=len(x)))).astype(np.complex64)
+            d = AmtorDecoder(FS)
+            got = norm(run(d, x))
+            print(kind, "inv" if rev else "norm", d.kind, repr(got[:60]))
+            assert d.kind == kind, (kind, rev, d.kind)
+            assert "IU4JNR IU4JNR PSE K" in got, (kind, rev, got)
+
+
+def test_pactor_baseband_and_crc_autodetect():
+    from flexcw.digital import PactorDecoder
+    rng = np.random.default_rng(12)
+    text = "CQ CQ CQ DE IU4JNR IU4JNR PACTOR K " * 4
+    for baud in (100.0, 200.0):
+        for var in ((True, 0xFFFF, 0xFFFF, 0, True, True), (False, 0, 0, 1, False, False)):
+            bits = pactor_frames_bits(text, baud, rng, var)
+            x = fsk_bits_iq(bits, baud, FS, -5.0, 200.0)
+            x = x + (0.08 * (rng.normal(size=len(x)) + 1j * rng.normal(size=len(x)))).astype(np.complex64)
+            d = PactorDecoder(FS)
+            got = norm(run(d, x))
+            print("PACTOR", baud, d.label(), repr(got[:50]))
+            assert d.sel == baud, (baud, var, d.sel)
+            assert "IU4JNR IU4JNR PACTOR K" in got, (baud, var, got)
+
+
+def test_fskmulti_recognises_each_mode():
+    from flexcw.digital import FskMulti
+    rng = np.random.default_rng(13)
+    t = "CQ CQ CQ DE IU4JNR IU4JNR PSE K " * 4
+    cases = [("RTTY 45.45", rtty_iq(t, 45.45, FS, 3.0)),
+             ("RTTY 75", rtty_iq(t, 75.0, FS, 3.0)),
+             ("AMTOR-FEC", fsk_bits_iq(amtor_fec_bits(t), 100.0, FS, 3.0, 170.0)),
+             ("AMTOR-ARQ", fsk_bits_iq(amtor_arq_bits(t, rng), 100.0, FS, 3.0, 170.0)),
+             ("PACTOR 100", fsk_bits_iq(pactor_frames_bits(t, 100.0, rng), 100.0, FS, 3.0, 200.0)),
+             ("PACTOR 200", fsk_bits_iq(pactor_frames_bits(t, 200.0, rng), 200.0, FS, 3.0, 200.0))]
+    for exp, x in cases:
+        x = x + (0.08 * (rng.normal(size=len(x)) + 1j * rng.normal(size=len(x)))).astype(np.complex64)
+        d = FskMulti(FS, "auto")
+        got = norm(run(d, x))
+        print(exp, "->", d.label(), repr(got[:40]))
+        assert d.label() == exp, (exp, d.label())
+        assert "IU4JNR IU4JNR PSE K" in got, (exp, got)
+
+
+def test_engine_auto_recognition():
+    from flexcw.dsp import SkimmerEngine
+    from flexcw.spots import SpotManager
+    from flexcw.bands import all_ranges
+    cfg = _cfg(mode_auto=True, mode_cw=False)
+    fs, center, secs = 192000, 14_085_000, 45
+    spots, info = [], []
+    sm = SpotManager(cfg, spots.append)
+    eng = SkimmerEngine(fs, center, cfg, sm.on_word)
+    eng.on_info = info.append
+    cw, dig, _ = all_ranges(cfg, center, fs)
+    eng.set_center(center, cw, dig)
+    rng = np.random.default_rng(21)
+    n = int(fs * secs)
+    x = (rng.normal(size=n) + 1j * rng.normal(size=n)).astype(np.complex64) * (0.3 / np.sqrt(2))
+    def put(y, amp=1.0):
+        y = y[:n]
+        x[:len(y)] += (amp * y).astype(np.complex64)
+    t = lambda call: ("CQ CQ DE %s %s K " % (call, call)) * 8
+    put(rtty_iq(t("IU4JNR"), 45.45, fs, -9000.0))
+    put(fsk_bits_iq(amtor_fec_bits(t("DL1XYZ")), 100.0, fs, -3000.0, 170.0))
+    put(fsk_bits_iq(pactor_frames_bits(t("JA1QRS"), 100.0, rng), 100.0, fs, 3000.0, 200.0))
+    put(psk_iq(t("I3ABC"), 31.25, fs, 9000.0))
+    x = (x * 1e-4).astype(np.complex64)
+    for i in range(0, len(x), 4800):
+        eng.feed(x[i:i + 4800])
+        eng.process_pending()
+    got = {s["call"]: s["mode"] for s in spots}
+    print(got, info)
+    exp = {"IU4JNR": "RTTY 45.45", "DL1XYZ": "AMTOR-FEC", "JA1QRS": "PACTOR 100", "I3ABC": "PSK31"}
+    for c, m in exp.items():
+        assert got.get(c) == m, (c, got)
+    assert any("Riconosciuto AMTOR-FEC" in i for i in info), info
+
+
+def test_lexicon_splitting():
+    from flexcw.lexicon import split_word, resegment_text
+    exp = {"CQDX": "CQ DX", "CQDE": "CQ DE", "QRZDE": "QRZ DE", "TNXFBQSO": "TNX FB QSO",
+           "CQCQDEIU4JNRK": "CQ CQ DE IU4JNR K", "DEI3ABC": "DE I3ABC", "GRAZIEMILLE": "GRAZIE MILLE",
+           "BUONASERAOM": "BUONASERA OM", "MYNAMEIS": "MY NAME IS", "UR599": "UR 599",
+           "IU4JNR": "IU4JNR", "IU4JNK": "IU4JNK", "DL1XYZ": "DL1XYZ", "HELLO": "HELLO", "XQZTV": "XQZTV",
+           "A?B": "A?B", "ANTENNA": "ANTENNA"}
+    for w, e in exp.items():
+        assert " ".join(split_word(w)) == e, (w, split_word(w))
+    assert resegment_text("CQDX CQDX DEIU4JNR") == "CQ DX CQ DX DEIU4JNR"   # l'ultima parola (in corso) non si tocca
+    assert resegment_text("CQDX DEIU4JNR K") == "CQ DX DE IU4JNR K"
+
+
+def test_engine_splits_glued_cw():
+    sys.path.insert(0, os.path.dirname(__file__))
+    from test_dsp import synth
+    from flexcw.config import Config
+    from flexcw.dsp import SkimmerEngine
+    from flexcw.spots import SpotManager
+    cfg = Config(); cfg.min_spot_snr = 3.0; cfg.spot_to_radio = False
+    spots, words = [], []
+    sm = SpotManager(cfg, spots.append)
+    eng = SkimmerEngine(192000, 14_050_000, cfg, lambda ch, w: (words.append(w), sm.on_word(ch, w)))
+    x = synth(192000, 50, [(-20000, 20, "CQCQDEIU4JNRIU4JNRK CQCQDEIU4JNRIU4JNRK ", 1.0)])
+    for i in range(0, len(x), 4800):
+        eng.feed(x[i:i + 4800])
+        eng.process_pending()
+    print(words[:14], [s["call"] for s in spots])
+    assert "CQ" in words and "DE" in words and "IU4JNR" in words, words[:20]
+    assert any(s["call"] == "IU4JNR" for s in spots)
+    assert not any(len(w) > 12 for w in words), words
 
 
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]

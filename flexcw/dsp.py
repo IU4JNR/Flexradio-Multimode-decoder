@@ -4,7 +4,8 @@ from collections import deque
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 from .morse import KeyDecoder
-from .digital import Ddc, RttyDecoder, PskMulti, plausible
+from .lexicon import split_word
+from .digital import Ddc, RttyDecoder, PskMulti, FskMulti, plausible
 
 FRAME_RATE = 200.0       # frame/s per l'inviluppo (5 ms)
 BLOCK_FRAMES = 20        # frame per blocco (100 ms)
@@ -45,8 +46,7 @@ class Channel:
     @property
     def mode_label(self):
         if self.mode == "RTTY":
-            lab = self.dig.baud_label() if self.dig else ""
-            return "RTTY " + lab if lab and lab != "auto" else "RTTY"
+            return (self.dig.label() if self.dig else "") or "RTTY"
         if self.mode == "PSK":
             return (self.dig.baud_label() if self.dig else "") or "PSK"
         return "CW"
@@ -62,6 +62,7 @@ class SkimmerEngine:
         self.center = float(center_hz)
         self.cfg = cfg
         self.on_word = on_word
+        self.on_info = None
         n = int(2 ** round(np.log2(self.fs / 46.875)))
         self.N = n
         self.df = self.fs / n
@@ -281,7 +282,7 @@ class SkimmerEngine:
                     if t - c.last_seen > self.cfg.channel_timeout]:
             c = self.channels.pop(cid)
             if c.word and self.on_word:
-                self.on_word(c, c.word)
+                self._finish_word(c)
 
     def _afc_update(self, ch, a):
         """AFC: stima fine della frequenza (interpolazione parabolica) filtrata, cosi' il canale
@@ -333,22 +334,32 @@ class SkimmerEngine:
             ch.word = ""
             return
         txt = txt.replace("?", "") if ch.dec.valid < 0.8 else txt
-        ch.text = (ch.text + txt)[-160:]
         for c in txt:
+            ch.text += c
             if c == " ":
                 if ch.word:
-                    ch.words = (ch.words + [ch.word])[-12:]
-                    if self.on_word:
-                        self.on_word(ch, ch.word)
-                    ch.word = ""
+                    self._finish_word(ch, True)
             else:
                 ch.word += c
+        ch.text = ch.text[-160:]
+
+    def _finish_word(self, ch, in_text=False):
+        """Chiude la parola in corso: se e' un'unione di parole note (CQDX, QRZDE...) la separa."""
+        w = ch.word
+        ch.word = ""
+        pieces = split_word(w) if getattr(self.cfg, "split_words", True) else [w]
+        if in_text and len(pieces) > 1 and ch.text.endswith(w + " "):
+            ch.text = ch.text[:-(len(w) + 1)] + " ".join(pieces) + " "
+        for p in pieces:
+            ch.words = (ch.words + [p])[-12:]
+            if self.on_word:
+                self.on_word(ch, p)
 
     # ------------------------------------------------------------ modi digitali
     def _dig_modes(self):
+        from .bands import mode_on
         c = self.cfg
-        return (bool(getattr(c, "mode_rtty", False)), bool(getattr(c, "mode_psk31", False)),
-                bool(getattr(c, "mode_psk63", False)))
+        return tuple(mode_on(c, k) for k in ("rtty", "psk31", "psk63", "amtor", "pactor"))
 
     def _frac(self, a, b):
         y0, y1, y2 = np.log(a[b - 1:b + 2] + 1e-30)
@@ -356,8 +367,9 @@ class SkimmerEngine:
         return b + (0.0 if den == 0 else float(np.clip(0.5 * (y0 - y2) / den, -0.5, 0.5)))
 
     def _detect_dig(self, a, nf, mx, thr):
-        rtty, p31, p63 = self._dig_modes()
-        if not (rtty or p31 or p63) or not self.valid_dig.any():
+        rtty, p31, p63, amtor, pactor = self._dig_modes()
+        fsk = rtty or amtor or pactor
+        if not (fsk or p31 or p63) or not self.valid_dig.any():
             return
         t, N = self.clock, self.N
         sep = RTTY_SEP_HZ / self.df
@@ -396,7 +408,7 @@ class SkimmerEngine:
                    for c in self.channels.values()):
                 continue
             pair = None
-            if rtty:
+            if fsk:
                 for k in (int(np.floor(sep)), int(np.ceil(sep))):
                     q = b + k
                     if q + 2 >= N or not self.valid_dig[q]:
@@ -416,8 +428,12 @@ class SkimmerEngine:
                 ch.afc = 0.5 * (f1 + f2)
                 ch.freq = self.center + (ch.afc - N // 2) * self.df
                 ch.ddc = Ddc(self.fs)
-                ch.dig = RttyDecoder(self.ddc_rate(ch.ddc), getattr(self.cfg, "rtty_baud", "auto"),
-                                     bool(getattr(self.cfg, "rtty_reverse", False)))
+                baud = "auto" if getattr(self.cfg, "mode_auto", False) else getattr(self.cfg, "rtty_baud", "auto")
+                rev = bool(getattr(self.cfg, "rtty_reverse", False))
+                if amtor or pactor:
+                    ch.dig = FskMulti(self.ddc_rate(ch.ddc), baud, rev, rtty, amtor, pactor)
+                else:
+                    ch.dig = RttyDecoder(self.ddc_rate(ch.ddc), baud, rev)
                 ch.dec = ch.dig.stats
                 self.channels[ch.id] = ch
                 for cid in [i for i, c in self.channels.items() if c.mode == "CW" and b - 3 <= c.bin <= pair + 3]:
@@ -446,7 +462,8 @@ class SkimmerEngine:
             if c.mode == "CW":
                 continue
             age = t - c.since
-            if c.nch < 4 and age > 12.0:
+            locked = getattr(c.dig, "is_locked", lambda: False)()
+            if c.nch < 4 and age > (60.0 if locked else 12.0):
                 self.ignored[c.bin] = t + 30.0
                 self.channels.pop(cid)
             elif c.nch >= 4 and c.rawn >= 12 and c.pl < 0.55:
@@ -470,6 +487,11 @@ class SkimmerEngine:
             c.hi = pw
             if txt:
                 self._text_dig(c, txt)
+            lab = c.mode_label
+            if lab != getattr(c, "last_label", None) and lab not in ("RTTY", "PSK"):
+                c.last_label = lab
+                if self.on_info:
+                    self.on_info(f"Riconosciuto {lab} a {c.freq / 1000:.2f} kHz")
             c.dec.q = max(0.0, min(1.0, c.dec.q * (0.3 + 0.7 * c.pl)))
 
     def _text_dig(self, ch, txt):

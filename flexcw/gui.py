@@ -17,6 +17,7 @@ from .config import Config
 from .dxcc import Dxcc
 from .flexapi import discover
 from .spots import CALL_RE
+from .lexicon import resegment_text, set_master
 from .master import MasterDB
 from .logbook import WorkedDB, export_csv, export_adif, NEW_DXCC, NEW_BAND, WORKED, STATUS_LABEL
 
@@ -482,8 +483,8 @@ class DecoderWindow(tk.Toplevel):
         self.app._tune(self.freq / 1000.0)
 
     def _render(self):
-        t = self.text_all[-20000:]
-        self.text_all = t
+        self.text_all = self.text_all[-20000:]
+        t = resegment_text(self.text_all) if getattr(self.app.cfg, "split_words", True) else self.text_all
         at_end = self.txt.yview()[1] > 0.98
         self.txt.configure(state="normal")
         self.txt.delete("1.0", "end")
@@ -643,22 +644,25 @@ class SettingsDialog(tk.Toplevel):
         self._check(f, 3, "PSK31", "mode_psk31")
         self._check(f, 4, "PSK63", "mode_psk63")
         self._check(f, 5, "RTTY inverti (scambia mark e space)", "rtty_reverse")
-        ttk.Label(f, text="Baud RTTY").grid(row=6, column=0, sticky="w", pady=(6, 0))
+        self._check(f, 6, "AMTOR / SITOR (FEC e ARQ)", "mode_amtor")
+        self._check(f, 7, "PACTOR (livello I, 100 e 200 baud)", "mode_pactor")
+        self._check(f, 8, "Riconoscimento automatico del modo (prova tutti i modi)", "mode_auto")
+        ttk.Label(f, text="Baud RTTY").grid(row=9, column=0, sticky="w", pady=(6, 0))
         self.baud_v = tk.StringVar(value=self.cfg.rtty_baud)
         ttk.Combobox(f, textvariable=self.baud_v, state="readonly", width=8,
-                     values=["auto", "45.45", "50", "75", "100"]).grid(row=6, column=1, sticky="w", pady=(6, 0))
+                     values=["auto", "45.45", "50", "75", "100"]).grid(row=9, column=1, sticky="w", pady=(6, 0))
         ttk.Label(f, text="Bandplan digitale (kHz): RTTY/PSK non vengono mai decodificati fuori da questi limiti",
-                  style="Muted.TLabel").grid(row=7, column=0, columnspan=4, sticky="w", pady=(10, 2))
+                  style="Muted.TLabel").grid(row=10, column=0, columnspan=4, sticky="w", pady=(10, 2))
         self.dig_v = {}
         for r, band in enumerate(BAND_ORDER):
             lo, hi = self.cfg.bandplan_dig[band]
-            ttk.Label(f, text=band, font=FONT_B).grid(row=8 + r, column=0, sticky="w", padx=4, pady=1)
+            ttk.Label(f, text=band, font=FONT_B).grid(row=11 + r, column=0, sticky="w", padx=4, pady=1)
             a, b = tk.StringVar(value=f"{lo:g}"), tk.StringVar(value=f"{hi:g}")
-            ttk.Entry(f, textvariable=a, width=9).grid(row=8 + r, column=1, padx=4)
-            ttk.Entry(f, textvariable=b, width=9).grid(row=8 + r, column=2, padx=4)
+            ttk.Entry(f, textvariable=a, width=9).grid(row=11 + r, column=1, padx=4)
+            ttk.Entry(f, textvariable=b, width=9).grid(row=11 + r, column=2, padx=4)
             self.dig_v[band] = (a, b)
         ttk.Button(f, text="Ripristina predefiniti", command=self._reset_dig).grid(
-            row=18, column=0, columnspan=3, sticky="w", pady=(8, 0))
+            row=21, column=0, columnspan=3, sticky="w", pady=(8, 0))
 
     def _reset_dig(self):
         for band, (lo, hi) in default_dig_plan().items():
@@ -701,6 +705,7 @@ class SettingsDialog(tk.Toplevel):
         self._check(f, 6, "Spotta solo call presenti nel master", "master_only")
         self._check(f, 7, "Correggi con il master i call a distanza 1", "master_correct")
         self._check(f, 8, "Tra call simili sulla stessa frequenza tieni il piu' ripetuto", "verify_similar")
+        self._check(f, 9, "Separa le parole CW incollate (CQDX -> CQ DX) con vocabolari EN/IT/radioamatori", "split_words")
         ttk.Label(f, text="Con il log importato gli spot sono colorati: nuovo Paese, nuova banda, lavorato.\n"
                           "Senza log non si puo' sapere cosa e' nuovo e la colonna Stato resta vuota.",
                   style="Muted.TLabel", justify="left").grid(row=3, column=0, columnspan=2, sticky="w", pady=(12, 0))
@@ -819,6 +824,7 @@ class App(tk.Tk):
         self.q = queue.Queue()
         self.master_db = MasterDB()
         self.master_db.auto_load(self.cfg.master_path)
+        set_master(self.master_db)
         self.ctl = Controller(self.cfg, lambda m: self.q.put(("log", m)),
                               lambda s: self.q.put(("spot", s)), self.dxcc, self.worked, self.master_db,
                               lambda s: self.q.put(("unspot", s)))
@@ -1058,6 +1064,7 @@ class App(tk.Tk):
         self.mode_var.set(MODE_LABELS[self.cfg.decode_mode])
         for k, v in self.mv.items():
             v.set(bool(getattr(self.cfg, k)))
+        self.auto_var.set(bool(self.cfg.mode_auto))
         self.baud_var.set(self.cfg.rtty_baud)
         self.rev_var.set(self.cfg.rtty_reverse)
         self._modes_label()
@@ -1071,8 +1078,12 @@ class App(tk.Tk):
         mb = ttk.Menubutton(bar, text="Modi", width=5)
         m = tk.Menu(mb, tearoff=0, bg=PANEL2, fg=FG)
         self.mv = {}
+        self.auto_var = tk.BooleanVar(value=bool(self.cfg.mode_auto))
+        m.add_checkbutton(label="Riconoscimento automatico del modo", variable=self.auto_var,
+                          command=self._modes_changed)
+        m.add_separator()
         for key, label in (("mode_cw", "CW"), ("mode_rtty", "RTTY"), ("mode_psk31", "PSK31"),
-                           ("mode_psk63", "PSK63")):
+                           ("mode_psk63", "PSK63"), ("mode_amtor", "AMTOR / SITOR"), ("mode_pactor", "PACTOR")):
             v = tk.BooleanVar(value=bool(getattr(self.cfg, key)))
             self.mv[key] = v
             m.add_checkbutton(label=label, variable=v, command=self._modes_changed)
@@ -1090,15 +1101,15 @@ class App(tk.Tk):
         self._modes_label()
 
     def _modes_label(self):
-        on = [l for k, l in (("mode_cw", "CW"), ("mode_rtty", "RTTY"), ("mode_psk31", "PSK31"),
-                             ("mode_psk63", "PSK63")) if getattr(self.cfg, k)]
-        self.modes_btn.configure(text="Modi")
+        self.modes_btn.configure(text="Auto" if self.cfg.mode_auto else "Modi")
 
     def _modes_changed(self):
         c = self.cfg
+        c.mode_auto = bool(self.auto_var.get())
         for k, v in self.mv.items():
             setattr(c, k, bool(v.get()))
-        if not (c.mode_cw or c.mode_rtty or c.mode_psk31 or c.mode_psk63):
+        if not (c.mode_cw or c.mode_rtty or c.mode_psk31 or c.mode_psk63 or c.mode_amtor or c.mode_pactor
+                or c.mode_auto):
             c.mode_cw = True
             self.mv["mode_cw"].set(True)
         c.rtty_baud, c.rtty_reverse = self.baud_var.get(), bool(self.rev_var.get())

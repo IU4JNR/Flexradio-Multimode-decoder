@@ -22,6 +22,7 @@ class Config:
     band: str = ""
     invert_iq: bool = False
     band_moves_slice: bool = True   # cambiando banda dal programma sposta anche lo slice attivo
+    split_words: bool = True    # separa le parole incollate (CQDX -> CQ DX) con i vocabolari EN/IT/radioamatori
     afc: bool = True            # il canale segue la deriva in frequenza del segnale
     detect_db: float = 8.0      # soglia di rilevamento segnale (dB sul rumore)
     max_channels: int = 120
@@ -42,6 +43,9 @@ class Config:
     mode_rtty: bool = False
     mode_psk31: bool = False
     mode_psk63: bool = False
+    mode_amtor: bool = False                 # AMTOR / SITOR (FEC e ARQ)
+    mode_pactor: bool = False                # PACTOR-I
+    mode_auto: bool = False                  # riconoscimento automatico del modo (prova tutto)
     rtty_baud: str = "auto"                  # auto / 45.45 / 50 / 75 / 100
     rtty_reverse: bool = False               # scambia mark e space
     bandplan_dig: dict = field(default_factory=default_dig_plan)   # limiti (kHz) per RTTY/PSK
@@ -115,7 +119,8 @@ class Config:
             self.bandplan_dig = default_dig_plan()
         if self.rtty_baud not in ("auto", "45.45", "50", "75", "100"):
             self.rtty_baud = "auto"
-        if not (self.mode_cw or self.mode_rtty or self.mode_psk31 or self.mode_psk63):
+        if not (self.mode_cw or self.mode_rtty or self.mode_psk31 or self.mode_psk63 or self.mode_amtor
+                or self.mode_pactor or self.mode_auto):
             self.mode_cw = True
         if self.decode_mode not in MODES:
             self.decode_mode = "bandplan"
