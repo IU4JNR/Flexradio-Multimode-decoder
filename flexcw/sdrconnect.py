@@ -97,6 +97,7 @@ class SdrConnectController(Controller):
         if self.ws and self.ws.alive:
             try:
                 self._event("iq_stream_enable", "false")
+                time.sleep(0.25)          # lascia partire il frame prima della chiusura
             except Exception:
                 pass
         for o in (self.engine, self.cluster, self.ws):

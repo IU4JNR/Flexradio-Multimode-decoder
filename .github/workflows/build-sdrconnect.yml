@@ -31,9 +31,12 @@ jobs:
 
       - name: Self-test (DSP, digitali, SDRconnect)
         run: |
-          python tests/test_dsp.py
-          python tests/test_digital.py
-          python tests/test_sdrconnect.py
+          python -X utf8 -u tests/test_dsp.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -X utf8 -u tests/test_digital.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -X utf8 -u tests/test_sdrconnect.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build app with PyInstaller
         run: pyinstaller --noconfirm --windowed --name SDRconnectCWSkimmer --icon assets/icon.ico --collect-submodules flexcw SDRconnectCWSkimmer.py

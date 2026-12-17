@@ -130,7 +130,10 @@ def test_controller_end_to_end():
     ctl.go_band("40m")
     time.sleep(0.5)
     ctl.disconnect()
-    time.sleep(0.5)
+    t1 = time.time()
+    while time.time() - t1 < 5 and not any(c["event_type"] == "iq_stream_enable" and c["value"] == "false"
+                                           for c in list(fake.cmds)):
+        time.sleep(0.1)
     cmds = list(fake.cmds)
     print("spot:", calls, "fs", eng_fs, "centro", center)
     print("log:", [l for l in logs if "IQ" in l or "SDRconnect" in l][:4])
