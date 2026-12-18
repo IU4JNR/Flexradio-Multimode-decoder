@@ -236,12 +236,26 @@ class Controller:
     def _poll_pan(self, radio):
         """Richiede periodicamente lo stato dei panadapter: cosi' il cambio banda fatto dalla radio
         (o da AetherSDR) viene seguito anche se la radio non invia l'aggiornamento spontaneamente."""
+        last, still, stalled = -1, 0, False
         while self.radio is radio and radio.alive:
             time.sleep(2.0)
             try:
                 radio.send("sub pan all")
             except Exception:
                 return
+            rx = self.rx
+            if rx is not None:                       # il flusso IQ si e' fermato? (diagnosi: lo scrive nel Log)
+                if rx.pkts == last:
+                    still += 1
+                    if still >= 2 and not stalled:
+                        stalled = True
+                        self.log(f"ATTENZIONE: nessun pacchetto IQ da {still * 2} s (totale {rx.pkts}): "
+                                 f"controlla firewall/rete o ricrea il flusso con Disconnetti/Connetti")
+                else:
+                    if stalled:
+                        self.log("Flusso IQ ripreso")
+                    still, stalled = 0, False
+                last = rx.pkts
 
     def _on_slice(self):
         if self.cfg.decode_mode == "slice":

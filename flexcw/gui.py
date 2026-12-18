@@ -2223,6 +2223,24 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------ refresh
     def _tick(self):
+        """Ciclo periodico dell'interfaccia: un errore non deve MAI fermarlo (altrimenti panadapter, cursore e
+        tabelle si bloccano): viene scritto nel Log e il ciclo riparte."""
+        try:
+            self._tick_body()
+        except Exception as e:
+            import traceback
+            tb = traceback.extract_tb(e.__traceback__)[-1]
+            msg = f"ERRORE interno ({type(e).__name__}: {e}) in {tb.name} riga {tb.lineno}"
+            if msg != getattr(self, "_last_tick_err", None):
+                self._last_tick_err = msg
+                try:
+                    self._log(msg)
+                except Exception:
+                    pass
+        finally:
+            self.after(REFRESH_MS, self._tick)
+
+    def _tick_body(self):
         self._tick_n += 1
         try:
             while True:
@@ -2288,6 +2306,13 @@ class App(tk.Tk):
         if eng:
             snap = eng.snapshot()
             self._snap = snap
+            if not snap:                                  # spettro non ancora disponibile (dopo un cambio di centro): il cursore segue comunque
+                try:
+                    v = self.ctl.slice_freqs_hz()
+                    self.view.vfo_hz = v[0] if v else None
+                    self.view.vfo_band = self.ctl.vfo_band_hz()
+                except Exception:
+                    pass
             if snap:
                 try:
                     v = self.ctl.slice_freqs_hz()
@@ -2315,7 +2340,6 @@ class App(tk.Tk):
                     self.spot_tv.set(iid, "age", fmt_age(now - s.get("heard", s["time"])))
                 except tk.TclError:
                     pass
-        self.after(REFRESH_MS, self._tick)
 
     def _fill_channels(self, snap):
         if self.nb.index(self.nb.select()) != 1:

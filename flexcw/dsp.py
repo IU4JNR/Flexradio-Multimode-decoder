@@ -186,10 +186,22 @@ class SkimmerEngine:
             self.center = hz
             self.ignored = {}
             self.dead = set()
-            self.avg = None
-            self.nf = None
             self.cand_seen = {}
             self.med_ref = None
+            # lo spettro medio e il rumore restano disponibili (spostati di `shift` bin): il panadapter non si svuota
+            k = int(round(shift))
+            for name in ("avg", "nf"):
+                arr = getattr(self, name)
+                if arr is None or abs(k) >= n:
+                    setattr(self, name, None)
+                    continue
+                arr = np.roll(arr, k)
+                fill = float(np.median(arr))
+                if k > 0:
+                    arr[:k] = fill
+                elif k < 0:
+                    arr[k:] = fill
+                setattr(self, name, arr)
 
     def set_center(self, hz, ranges="keep", dig="keep"):
         changed = abs(hz - self.center) > 1.0
