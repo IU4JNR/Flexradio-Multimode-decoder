@@ -64,6 +64,7 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           $f = Get-ChildItem "dist/Flex MM Dec v. 1.0 beta.exe" | Select-Object -First 1
+          $env:TAG = ($env:TAG.Trim() -replace "[^A-Za-z0-9._-]+", "-").Trim("-")   # un tag non puo' contenere spazi
           gh release view $env:TAG *> $null
           if ($LASTEXITCODE -ne 0) { gh release create $env:TAG --target $env:GITHUB_SHA --title "Flex MM Dec v. 1.0 beta" --notes "Flex MM Dec v. 1.0 beta - installer per Windows 10/11 (x64). Per radio FlexRadio 6000/8000 con SmartSDR API (DAX IQ). Allegati: manuale illustrato (PDF e HTML, italiano e inglese)." }
           gh release upload $env:TAG $f.FullName --clobber
