@@ -695,7 +695,7 @@ class SettingsDialog(tk.Toplevel):
         self._check(f, 7, "Inverti I/Q (se i segnali sono specchiati)", "invert_iq")
         self._check(f, 8, "Invia gli spot al panadapter della radio", "spot_to_radio")
         self._check(f, 9, "Avviso sonoro per un nuovo Paese", "beep_new")
-        self._check(f, 10, "Cambiando banda sposta anche lo slice attivo (CW; GEN HF in USB)", "band_moves_slice")
+        self._check(f, 10, "Cambiando banda sposta anche lo slice attivo (CW; GEN HF 1503 kHz AM; LF/NDB 300 kHz USB)", "band_moves_slice")
         ttk.Label(f, text="Rate, canale, endian e porta valgono alla prossima connessione.",
                   style="Muted.TLabel").grid(row=11, column=0, columnspan=3, sticky="w", pady=(10, 0))
 
@@ -1885,6 +1885,8 @@ class App(tk.Tk):
         fk = c["freq"] / 1000.0
         ham = any(lo <= fk <= hi for lo, hi in HAM_BANDS_KHZ)      # bande radioamatoriali (IARU), non solo CW/digitale
         known = bool(m is not None and m.count and call in m)
+        if 10.0 <= fk <= 500.0:                                     # radiofari / LF: identificativo ripetuto almeno 2 volte
+            return (call, True) if n >= 2 else None
         if ham:
             if known:
                 return (call, True) if n >= 2 else None

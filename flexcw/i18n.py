@@ -36,7 +36,7 @@ EN = {
     "Sample rate DAX IQ (Hz)": "DAX IQ sample rate (Hz)", "Canale DAX IQ": "DAX IQ channel",
     "Ordine byte dei float IQ": "IQ float byte order", "Porta cluster telnet": "Telnet cluster port",
     "Invia gli spot al panadapter della radio": "Send spots to the radio panadapter",
-    "Cambiando banda sposta anche lo slice attivo (CW; GEN HF in USB)": "Changing band also moves the active slice (CW; GEN HF in USB)",
+    "Cambiando banda sposta anche lo slice attivo (CW; GEN HF 1503 kHz AM; LF/NDB 300 kHz USB)": "Changing band also moves the active slice (CW; GEN HF 1503 kHz AM; LF/NDB 300 kHz USB)",
     "Inverti I/Q (se i segnali sono specchiati)": "Swap I/Q (if signals are mirrored)",
     "Rate, canale, endian e porta valgono alla prossima connessione.": "Rate, channel, endian and port apply at the next connection.",
     "Durata massima spot (min, 0 = illimitata)": "Maximum spot age (min, 0 = unlimited)",

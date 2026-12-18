@@ -105,8 +105,8 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 <table>
 <tr><th>Selection</th><th>Pan and slice</th><th>Slice mode</th><th>Decoders enabled</th></tr>
 <tr><td>Bands 160–10 m</td><td>the panadapter is centred on the band and the active slice goes to the last used frequency</td><td>CW</td><td>CW, RTTY, PACTOR, AMTOR, PSK31, PSK63, HF Packet (automatic recognition)</td></tr>
-<tr><td>GEN HF</td><td>the panadapter is centred on 7.100 MHz</td><td>USB</td><td>as above, without bandplan limits</td></tr>
-<tr><td>LF/NDB</td><td>the panadapter is centred on 350 kHz (10–500 kHz can be decoded)</td><td>CW</td><td>CW only: beacons (NDB) and LF; identifiers of <b>2, 3 or 4 characters repeated at least twice</b> are spotted (mode “NDB”, band “LF”)</td></tr>
+<tr><td>GEN HF</td><td>the panadapter is centred on 1503 kHz and the slice goes to 1503 kHz</td><td>AM</td><td>as above, without bandplan limits</td></tr>
+<tr><td>LF/NDB</td><td>the panadapter is centred on 300 kHz and the slice goes to 300 kHz (10–500 kHz can be decoded)</td><td>USB</td><td>CW only: beacons (NDB) and LF; identifiers of <b>2, 3 or 4 characters repeated at least twice</b> are spotted (mode “NDB”, band “LF”)</td></tr>
 <tr><td>WSPR menu</td><td>pan and slice on the band's WSPR dial</td><td>USB</td><td>WSPR only</td></tr>
 <tr><td>Marittimo menu</td><td>pan and slice on the NAVTEX frequency</td><td>USB</td><td>AMTOR/SITOR only (NAVTEX)</td></tr>
 </table>
@@ -261,6 +261,7 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 <h2 id="s14">14. Version history</h2>
 <table>
 <tr><th>Version</th><th>What's new</th></tr>
+<tr><td><b>1.06 beta</b></td><td>GEN HF moves the radio and panadapter to <b>1503 kHz AM</b>; LF/NDB to <b>300 kHz USB</b>. Beacon identifiers repeated twice are also shown on the panadapter (green label).</td></tr>
 <tr><td><b>1.05 beta</b></td><td>New <b>LF/NDB</b> button (10–500 kHz): also decodes 2-, 3- or 4-character signals when repeated at least twice (NDB beacons).</td></tr>
 <tr><td><b>1.04 beta</b></td><td>The white cursor now follows the frequency immediately when you click a spot (Spot DX) or a callsign on the panadapter; slice state is requested from the radio every 2 seconds.</td></tr>
 <tr><td><b>1.03 beta</b></td><td>Band change from SmartSDR: the interface refresh loop can no longer stop (internal errors are written to the Log), the panadapter and cursor stay alive while re-centring; the Log reports if the IQ stream stalls.</td></tr>

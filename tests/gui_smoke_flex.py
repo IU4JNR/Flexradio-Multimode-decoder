@@ -36,8 +36,8 @@ assert "20m" in list(app.band_cb.cget("values"))
 # GEN HF -> USB sullo slice, bande radioamatoriali -> CW
 app._band("GEN HF")
 wait(lambda: app.cfg.wide_band == "GEN HF", 4)
-wait(lambda: any(c.startswith("slice set 0 mode=USB") for c in fake.cmds), 4)
-assert app.cfg.wide_band == "GEN HF" and any(c.startswith("slice set 0 mode=USB") for c in fake.cmds), fake.cmds[-8:]
+wait(lambda: any(c.startswith("slice set 0 mode=AM") for c in fake.cmds), 4)
+assert app.cfg.wide_band == "GEN HF" and any(c.startswith("slice set 0 mode=AM") for c in fake.cmds), fake.cmds[-8:]
 app._band("20m")
 wait(lambda: any(c.startswith("slice set 0 mode=CW") for c in fake.cmds), 4)
 assert app.cfg.wide_band == "" and any(c.startswith("slice set 0 mode=CW") for c in fake.cmds), fake.cmds[-8:]
@@ -45,8 +45,16 @@ app._band("LF/NDB")
 wait(lambda: app.cfg.wide_band == "LF/NDB", 4)
 assert "LF/NDB" in app.band_btns and app.cfg.wide_band == "LF/NDB"
 assert app.cfg.mode_cw and not (app.cfg.mode_rtty or app.cfg.mode_psk31 or app.cfg.mode_amtor or app.cfg.mode_auto)
-wait(lambda: any("center=0.350000" in c for c in fake.cmds), 4)
-assert any("center=0.350000" in c for c in fake.cmds), fake.cmds[-6:]
+wait(lambda: any("center=0.300000" in c for c in fake.cmds), 4)
+assert any("center=0.300000" in c for c in fake.cmds), fake.cmds[-6:]
+wait(lambda: any(c.startswith("slice set 0 mode=USB") for c in fake.cmds[-6:]), 4)
+assert any(c.startswith("slice tune 0 0.300000") for c in fake.cmds), fake.cmds[-8:]
+assert any(c.startswith("slice set 0 mode=USB") for c in fake.cmds[-8:]), fake.cmds[-8:]
+assert any(c.startswith("slice tune 0 1.503000") for c in fake.cmds), "GEN HF deve puntare a 1503 kHz"
+# etichette sul panadapter per i radiofari (ripetuti 2 volte) e in banda larga
+assert app._call_label({"freq": 300000.0, "calls": {"ABC": 2}}) == ("ABC", True)
+assert app._call_label({"freq": 300000.0, "calls": {"ABC": 1}}) is None
+assert app._call_label({"freq": 1503000.0, "calls": {"ZZ1ZZ": 3}}) == ("ZZ1ZZ", True)
 print("LF/NDB OK")
 print("GEN HF / bande OK")
 # il cursore segue subito il clic su uno spot (anche se la radio non rimanda lo status)

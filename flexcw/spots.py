@@ -42,6 +42,11 @@ class SpotManager:
         hits[w] = hits.get(w, 0) + 1
         if len(hits) > 12:
             hits.pop(min(hits, key=hits.get))
+        ch_hits = getattr(ch, "call_hits", None)                 # per l'etichetta sul panadapter
+        if ch_hits is not None:
+            ch_hits[w] = hits[w]
+            if len(ch_hits) > 12:
+                ch_hits.pop(min(ch_hits, key=ch_hits.get))
         if hits[w] < 2:
             return
         if ch.dec is None or ch.snr < self.cfg.min_spot_snr:

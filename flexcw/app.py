@@ -376,8 +376,12 @@ class Controller:
                     self.engine.center_pending = center
                     self.update_ranges()
                 if self.cfg.band_moves_slice:
+                    from .bands import EXTRA_PRESET
+                    pre = EXTRA_PRESET.get(name)
+                    if pre:                                                    # GEN HF -> 1503 kHz AM, LF/NDB -> 300 kHz USB
+                        self.last_freq[name] = pre[0]
                     self._slice_to_band(name)
-                    self._slice_mode("USB" if name == "GEN HF" else "CW")      # bande radioamatoriali e LF/NDB -> CW, GEN HF -> USB
+                    self._slice_mode(pre[1] if pre else "CW")                  # bande radioamatoriali -> CW
                 return
 
     def _slice_mode(self, mode):

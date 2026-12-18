@@ -23,7 +23,9 @@ EXTRA_PLAN = {
     "V/U/SHF": [30000.0, 2000000.0],   # 30 - 2000 MHz
     "LF/NDB": [10.0, 500.0],           # 10 - 500 kHz: radiofari (NDB) e LF, identificativi di 2-4 caratteri ripetuti
 }
-EXTRA_START = {"GEN HF": 7100.0, "V/U/SHF": 145000.0, "LF/NDB": 350.0}    # frequenza (kHz) a cui si va scegliendo l'intervallo
+# Frequenza (kHz) e modo dello slice scelti dal pulsante
+EXTRA_PRESET = {"GEN HF": (1503.0, "AM"), "LF/NDB": (300.0, "USB")}
+EXTRA_START = {"GEN HF": 1503.0, "V/U/SHF": 145000.0, "LF/NDB": 300.0}    # frequenza (kHz) a cui si va scegliendo l'intervallo
 DEFAULT_PLAN.update({b: list(v) for b, v in EXTRA_PLAN.items()})
 BAND_ORDER = list(DEFAULT_PLAN)
 
