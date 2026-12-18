@@ -157,7 +157,7 @@ class Config:
                 or self.mode_pactor or self.mode_auto or self.mode_acars or self.mode_rds or self.mode_vdl2 or self.mode_packet or self.mode_wspr or self.mode_hfpacket):
             self.mode_cw = True
         from .bands import EXTRA_PLAN
-        if self.wide_band != "GEN HF":                    # solo GEN HF (0-30 MHz): niente V/U/SHF con il DAX IQ
+        if self.wide_band not in ("GEN HF", "LF/NDB"):    # GEN HF (0-30 MHz) e LF/NDB (10-500 kHz): niente V/U/SHF con il DAX IQ
             self.wide_band = ""
         if self.decode_mode not in MODES:
             self.decode_mode = "bandplan"

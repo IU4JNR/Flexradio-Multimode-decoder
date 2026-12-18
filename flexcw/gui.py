@@ -1109,7 +1109,7 @@ class App(tk.Tk):
         self.band_cb.pack(side="left")
         self.band_cb.bind("<<ComboboxSelected>>", lambda e: self._band(self.band_var.get()))
         for name in BAND_ORDER:
-            if name not in EXTRA_PLAN or name == "V/U/SHF":      # V/U/SHF non esiste con il DAX IQ (HF + 6 m)
+            if name not in EXTRA_PLAN or name == "V/U/SHF":      # V/U/SHF non esiste con il DAX IQ (HF + 6 m); restano GEN HF e LF/NDB
                 continue
             b = ttk.Button(bar, text=name, style="Band.TButton", width=max(4, len(name) + 1),
                            command=lambda n=name: self._band(n))
@@ -1675,6 +1675,9 @@ class App(tk.Tk):
     def _auto_modes(self, name):
         """Bande HF (160-10 m) e GEN HF: solo CW, RTTY, PACTOR, AMTOR/SITOR, PSK31, PSK63.
         V/U/SHF: solo Packet."""
+        if name == "LF/NDB":                                  # 10-500 kHz: solo CW (identificativi dei radiofari)
+            self._set_modes(("mode_cw",), auto=False)
+            return
         self._set_modes(self.HF_MODES, auto=True)           # bande HF: riconoscimento automatico del modo attivo
 
     def _update_band_buttons(self):

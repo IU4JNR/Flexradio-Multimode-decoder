@@ -368,7 +368,7 @@ class Controller:
         for kind in ("pan", "panafall"):
             st, _ = self._cmd(f"display {kind} set {self.pan_id} center={center / 1e6:.6f} bandwidth={bw:.6f}")
             if st == 0:
-                self.cfg.wide_band = "GEN HF" if name == "GEN HF" else ""
+                self.cfg.wide_band = name if name in ("GEN HF", "LF/NDB") else ""
                 # la radio ha accettato: segui subito il nuovo centro (lo stato successivo lo confermera' o correggera')
                 self._pan_hold = (center, time.time() + 2.0)
                 self._pan_logged = center
@@ -377,7 +377,7 @@ class Controller:
                     self.update_ranges()
                 if self.cfg.band_moves_slice:
                     self._slice_to_band(name)
-                    self._slice_mode("USB" if name == "GEN HF" else "CW")      # bande radioamatoriali -> CW, GEN HF -> USB
+                    self._slice_mode("USB" if name == "GEN HF" else "CW")      # bande radioamatoriali e LF/NDB -> CW, GEN HF -> USB
                 return
 
     def _slice_mode(self, mode):
@@ -518,7 +518,7 @@ class Controller:
                 sp["_ev"] = self.radio.send(
                     f"spot add rx_freq={sp['freq_khz']/1000:.6f} callsign={sp['call']} mode={_flex_mode(sp.get('mode', 'CW'))} "
                     f"source=FlexMultimodeDecoder spotter_callsign={f(self.cfg.my_call)} "
-                    f"comment={f('%d dB %d %s' % (sp['snr'], sp['wpm'], 'WPM' if sp.get('mode', 'CW') == 'CW' else 'Bd'))} "
+                    f"comment={f('%d dB %d %s' % (sp['snr'], sp['wpm'], 'WPM' if sp.get('mode', 'CW') in ('CW', 'NDB') else 'Bd'))} "
                     f"timestamp={int(sp['heard'])} lifetime_seconds={life}")
             except Exception as e:
                 self.log(f"Invio spot fallito: {e}")

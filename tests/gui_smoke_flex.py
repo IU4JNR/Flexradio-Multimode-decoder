@@ -41,6 +41,13 @@ assert app.cfg.wide_band == "GEN HF" and any(c.startswith("slice set 0 mode=USB"
 app._band("20m")
 wait(lambda: any(c.startswith("slice set 0 mode=CW") for c in fake.cmds), 4)
 assert app.cfg.wide_band == "" and any(c.startswith("slice set 0 mode=CW") for c in fake.cmds), fake.cmds[-8:]
+app._band("LF/NDB")
+wait(lambda: app.cfg.wide_band == "LF/NDB", 4)
+assert "LF/NDB" in app.band_btns and app.cfg.wide_band == "LF/NDB"
+assert app.cfg.mode_cw and not (app.cfg.mode_rtty or app.cfg.mode_psk31 or app.cfg.mode_amtor or app.cfg.mode_auto)
+wait(lambda: any("center=0.350000" in c for c in fake.cmds), 4)
+assert any("center=0.350000" in c for c in fake.cmds), fake.cmds[-6:]
+print("LF/NDB OK")
 print("GEN HF / bande OK")
 # il cursore segue subito il clic su uno spot (anche se la radio non rimanda lo status)
 app._band("20m"); wait(lambda: False, 1)

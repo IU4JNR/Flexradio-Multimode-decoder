@@ -105,6 +105,7 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 <tr><th>Selezione</th><th>Pan e slice</th><th>Modo dello slice</th><th>Decoder abilitati</th></tr>
 <tr><td>Bande 160–10 m</td><td>il panadapter si centra sulla banda e lo slice attivo va sull'ultima frequenza usata</td><td>CW</td><td>CW, RTTY, PACTOR, AMTOR, PSK31, PSK63, Packet HF (riconoscimento automatico)</td></tr>
 <tr><td>GEN HF</td><td>il panadapter si centra a 7.100 MHz</td><td>USB</td><td>come sopra, senza limiti di bandplan</td></tr>
+<tr><td>LF/NDB</td><td>il panadapter si centra a 350 kHz (10–500 kHz decodificabili)</td><td>CW</td><td>solo CW: radiofari (NDB) e LF; vengono spottati gli identificativi di <b>2, 3 o 4 caratteri ripetuti almeno 2 volte</b> (modo «NDB», banda «LF»)</td></tr>
 <tr><td>Menu WSPR</td><td>pan e slice sul dial WSPR della banda</td><td>USB</td><td>solo WSPR</td></tr>
 <tr><td>Menu Marittimo</td><td>pan e slice sulla frequenza NAVTEX</td><td>USB</td><td>solo AMTOR/SITOR (NAVTEX)</td></tr>
 </table>
@@ -259,6 +260,7 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 <h2 id="s14">14. Novità delle versioni</h2>
 <table>
 <tr><th>Versione</th><th>Novità</th></tr>
+<tr><td><b>1.05 beta</b></td><td>Nuovo pulsante <b>LF/NDB</b> (10–500 kHz): decodifica anche i segnali di 2, 3 o 4 caratteri se ripetuti almeno 2 volte (radiofari NDB).</td></tr>
 <tr><td><b>1.04 beta</b></td><td>Il cursore bianco segue subito la frequenza quando si clicca su uno spot (Spot DX) o su un nominativo del panadapter; lo stato degli slice viene richiesto alla radio ogni 2 secondi.</td></tr>
 <tr><td><b>1.03 beta</b></td><td>Cambio banda da SmartSDR: il ciclo di aggiornamento dell'interfaccia non può più fermarsi (eventuali errori interni vengono scritti nel Log), il panadapter e il cursore restano attivi durante il ricentraggio; il Log segnala se il flusso IQ si ferma.</td></tr>
 <tr><td><b>1.02 beta</b></td><td>Un clic sul nominativo sul panadapter evidenzia (in verde) la sua riga in Spot DX e la porta in vista; nuova colonna <b>Dist km</b> (distanza dal tuo locatore al paese, sul cerchio massimo).</td></tr>

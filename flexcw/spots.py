@@ -29,9 +29,46 @@ class SpotManager:
     def _rej(self, why):
         self.rejected[why] = self.rejected.get(why, 0) + 1
 
+    NDB_RE = re.compile(r"^[A-Z0-9]{2,4}$")
+
+    def _ndb(self, ch, w):
+        """10-500 kHz (radiofari NDB, LF): identificativi di 2-4 caratteri; vengono spottati solo se ripetuti
+        almeno 2 volte sullo stesso canale (un singolo gruppo isolato e' quasi sempre rumore)."""
+        if not self.NDB_RE.match(w) or not any(c.isalpha() for c in w):
+            return
+        hits = getattr(ch, "ndb_hits", None)
+        if hits is None:
+            hits = ch.ndb_hits = {}
+        hits[w] = hits.get(w, 0) + 1
+        if len(hits) > 12:
+            hits.pop(min(hits, key=hits.get))
+        if hits[w] < 2:
+            return
+        if ch.dec is None or ch.snr < self.cfg.min_spot_snr:
+            self._rej("SNR basso")
+            return
+        fk = ch.freq / 1000.0
+        now = time.time()
+        prev = self.seen.get(w)
+        if prev and abs(prev[0] - fk) < 0.3 and now - prev[1]["heard"] < self.cfg.dupe_minutes * 60:
+            prev[1]["heard"] = now
+            if self.on_touch:
+                self.on_touch(prev[1])
+            return
+        ch.call = w
+        sp = dict(call=w, freq_khz=round(fk, 1), snr=int(round(ch.snr)), mode="NDB", cq=False,
+                  wpm=int(round(ch.wpm)), time=now, context=ch.text[-30:].strip(),
+                  quality=int(round(ch.dec.quality * 100)), band="LF", entity="", cont="", status="", heard=now)
+        self.seen[w] = (fk, sp)
+        self.emit(sp)
+
     def on_word(self, ch, word):
         cfg = self.cfg
         w = word.strip(".,?=")
+        if 10.0 <= ch.freq / 1000.0 <= 500.0 and getattr(ch, "mode", "CW") == "CW":
+            self._ndb(ch, w.upper())
+            if len(w) <= 4 or not CALL_RE.match(w):
+                return
         if len(w) < 4 or not CALL_RE.match(w):
             return
         hits = getattr(ch, "call_hits", None)

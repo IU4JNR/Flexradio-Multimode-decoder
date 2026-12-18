@@ -21,8 +21,9 @@ DEFAULT_PLAN = {
 EXTRA_PLAN = {
     "GEN HF": [0.0, 30000.0],          # 0 - 30 MHz
     "V/U/SHF": [30000.0, 2000000.0],   # 30 - 2000 MHz
+    "LF/NDB": [10.0, 500.0],           # 10 - 500 kHz: radiofari (NDB) e LF, identificativi di 2-4 caratteri ripetuti
 }
-EXTRA_START = {"GEN HF": 7100.0, "V/U/SHF": 145000.0}    # frequenza (kHz) a cui si va scegliendo l'intervallo
+EXTRA_START = {"GEN HF": 7100.0, "V/U/SHF": 145000.0, "LF/NDB": 350.0}    # frequenza (kHz) a cui si va scegliendo l'intervallo
 DEFAULT_PLAN.update({b: list(v) for b, v in EXTRA_PLAN.items()})
 BAND_ORDER = list(DEFAULT_PLAN)
 
@@ -200,10 +201,11 @@ def all_ranges(cfg, center_hz, fs, slice_freqs_hz=()):
     if getattr(cfg, "wide_band", "") == "V/U/SHF" or (not getattr(cfg, "wide_band", "") and center_hz >= 30e6):
         return [], [], ""
     cw, note = [], ""
+    lf = getattr(cfg, "wide_band", "") == "LF/NDB"
     if mode_on(cfg, "cw"):
         cw, note = decode_ranges(cfg, center_hz, fs, slice_freqs_hz)
     dig = []
-    if digital_on(cfg):
+    if digital_on(cfg) and not lf:                       # 10-500 kHz: solo CW (idents dei radiofari)
         dig, n2 = decode_ranges(cfg, center_hz, fs, slice_freqs_hz, plan=cfg.bandplan_dig, segments=False)
         note = note or n2
     return cw, dig, note
