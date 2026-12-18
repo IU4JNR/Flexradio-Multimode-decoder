@@ -42,6 +42,15 @@ app._band("20m")
 wait(lambda: any(c.startswith("slice set 0 mode=CW") for c in fake.cmds), 4)
 assert app.cfg.wide_band == "" and any(c.startswith("slice set 0 mode=CW") for c in fake.cmds), fake.cmds[-8:]
 print("GEN HF / bande OK")
+# il cursore segue subito il clic su uno spot (anche se la radio non rimanda lo status)
+app._band("20m"); wait(lambda: False, 1)
+assert app.ctl.tune(14033.5)
+v = app.ctl.slice_freqs_hz()
+assert v and abs(v[0] - 14033500.0) < 1.0, v
+for i in range(10):
+    app.update(); time.sleep(0.05)
+assert app.view.vfo_hz and abs(app.view.vfo_hz - 14033500.0) < 1.0, app.view.vfo_hz
+print("cursore dopo tune OK")
 # distanza basata sul locatore + clic sul call del panadapter evidenzia lo spot
 from flexcw.gui import SPOT_COLS
 cols = [c[0] for c in SPOT_COLS]

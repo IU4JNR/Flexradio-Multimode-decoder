@@ -241,6 +241,7 @@ class Controller:
             time.sleep(2.0)
             try:
                 radio.send("sub pan all")
+                radio.send("sub slice all")            # stato degli slice aggiornato anche dopo i comandi di questo programma
             except Exception:
                 return
             rx = self.rx
@@ -402,7 +403,9 @@ class Controller:
         if a is None:
             self.log(f"{label}: nessuno slice da sintonizzare (apri uno slice in SmartSDR)")
             return False
-        self._cmd(f"slice tune {a[0]} {hz / 1e6:.6f}")
+        st, _ = self._cmd(f"slice tune {a[0]} {hz / 1e6:.6f}")
+        if st == 0:
+            a[1]["RF_frequency"] = f"{hz / 1e6:.6f}"
         self._cmd(f"slice set {a[0]} mode={mode}")
         self.log(f"{label}: slice {a[0]} su {hz / 1e6:.4f} MHz {mode}")
         return True
@@ -454,6 +457,15 @@ class Controller:
         if b:
             self.last_freq[b] = freq_khz
         st, _ = self._cmd(f"slice tune {idx} {freq_khz / 1000.0:.6f}")
+        if st == 0:
+            # il cursore segue subito la nuova frequenza, senza aspettare lo status dalla radio (che per i comandi
+            # inviati da questo programma puo' non arrivare)
+            self.radio.slices.setdefault(idx, {})["RF_frequency"] = f"{freq_khz / 1000.0:.6f}"
+            self._on_slice()
+            try:
+                self.radio.send("sub slice all")        # chiede alla radio di rimandare lo stato degli slice
+            except Exception:
+                pass
         return st == 0
 
     def _spot(self, sp):

@@ -80,8 +80,10 @@ class FakeRadio:
             self.pan_center = float(cmd.split("center=")[1].split()[0])
         if cmd == "sub pan all":                                          # ma risponde con lo stato attuale
             c.sendall(f"S12345678|display pan 0x40000000 center={self.pan_center:.6f} bandwidth=0.192000\n".encode())
+        if cmd.startswith("slice tune"):                                  # la radio sintonizza lo slice
+            self.slice_mhz = float(cmd.split()[3])
         if cmd == "sub slice all":
-            c.sendall(b"S12345678|slice 0 in_use=1 RF_frequency=14.030000 active=1 pan=0x40000000\n")
+            c.sendall(f"S12345678|slice 0 in_use=1 RF_frequency={getattr(self, 'slice_mhz', 14.03):.6f} active=1 pan=0x40000000\n".encode())
 
     def _stream(self):
         time.sleep(0.2)
