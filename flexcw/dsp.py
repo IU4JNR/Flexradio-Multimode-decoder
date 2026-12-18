@@ -164,11 +164,37 @@ class SkimmerEngine:
         self._buf = np.zeros(0, np.complex64)
         self.reset()
 
+    def _recenter(self, hz):
+        """Il centro del flusso IQ e' cambiato (es. SmartSDR ricentra il panadapter quando si clicca su una
+        frequenza): i canali gia' rilevati e i loro nominativi restano, ricollocati sui nuovi bin in base alla
+        frequenza assoluta; quelli fuori dalla nuova finestra (cambio banda) vengono scartati.
+        Si azzera solo cio' che dipende dai bin (rumore medio, ignorati, conferme dei candidati)."""
+        with self.lock:
+            shift = (self.center - hz) / self.df            # spostamento dei bin (frazionario)
+            n = self.N
+            kept = {}
+            for cid, c in self.channels.items():
+                nb = int(round(c.bin + shift))
+                nb2 = None if c.bin2 is None else int(round(c.bin2 + shift))
+                if not (0 <= nb < n) or (nb2 is not None and not (0 <= nb2 < n)):
+                    continue
+                c.bin, c.bin2 = nb, nb2
+                if c.afc is not None:
+                    c.afc += shift
+                kept[cid] = c
+            self.channels = kept
+            self.center = hz
+            self.ignored = {}
+            self.dead = set()
+            self.avg = None
+            self.nf = None
+            self.cand_seen = {}
+            self.med_ref = None
+
     def set_center(self, hz, ranges="keep", dig="keep"):
         changed = abs(hz - self.center) > 1.0
         if changed:
-            self.center = float(hz)
-            self.reset()
+            self._recenter(float(hz))
             self.rows.clear()
         if ranges != "keep":
             self.ranges = None if ranges is None else [(float(a), float(b)) for a, b in ranges]
