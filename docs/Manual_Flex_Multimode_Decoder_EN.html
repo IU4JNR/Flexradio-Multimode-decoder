@@ -88,7 +88,7 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 <tr><th>Area</th><th>What it shows</th></tr>
 <tr><td><b>Panadapter</b></td><td>Spectrum of the decoded band. Each channel is marked by a <b>hollow triangle</b> above the peak with the level in dBm. The triangle is <b style="color:#1f9d4d">green</b> when the signal was decoded well (callsign recognized or valid text), white otherwise. A <b>thin, faint line</b> marks the SmartSDR cursor (VFO) with the exact frequency.</td></tr>
 <tr><td><b>Waterfall</b></td><td>Spectrum history. Double click = tune the active slice (inside the band plan only).</td></tr>
-<tr><td><b>Spot DX</b></td><td>Every decoded callsign: time, age, callsign, kHz, mode, band, country with flag, <b>bearing in degrees (Dir °)</b>, status (new DXCC / new band / already worked), dB, Q%, mode, WPM or baud.</td></tr>
+<tr><td><b>Spot DX</b></td><td>Every decoded callsign: time, age, callsign, kHz, mode, band, country with flag, <b>bearing in degrees (Dir °)</b>, <b>distance in km (Dist km)</b>, status (new DXCC / new band / already worked), dB, Q%, mode, WPM or baud.</td></tr>
 <tr><td><b>Active channels</b></td><td>All signals being decoded right now with the received text.</td></tr>
 <tr><td><b>RBN spots</b></td><td>Reverse Beacon Network spots, shown in <b style="color:#1f9d4d">green</b> on the panadapter with callsign and line.</td></tr>
 <tr><td><b>PACKET HF</b></td><td>Messages from the wideband decoders and Packet.</td></tr>
@@ -242,7 +242,7 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 <tr><th>Setting</th><th>Meaning</th></tr>
 <tr><td>Callsign (spotter)</td><td>Your call, used by the telnet cluster and spots.</td></tr>
 <tr><td>Detection threshold (dB)</td><td>How far a peak must rise above the noise.</td></tr>
-<tr><td>Your locator (Maidenhead)</td><td>Used for the bearing (Dir ° column) in Spot DX, e.g. JN55. The bearing is the great-circle direction to the centre of the callsign's country (from cty.dat, otherwise an approximate table).</td></tr>
+<tr><td>Your locator (Maidenhead)</td><td>Used for the bearing (Dir ° and Dist km columns) in Spot DX, e.g. JN55. Bearing and distance are the great-circle direction to the centre of the callsign's country (from cty.dat, otherwise an approximate table).</td></tr>
 <tr><td>Level correction (dB)</td><td>Converts dBFS to dBm.</td></tr>
 <tr><td>DAX IQ rate / channel</td><td>See chapter 8.</td></tr>
 <tr><td>Changing band also moves the active slice</td><td>The band menu also moves the slice (CW; GEN HF in USB).</td></tr>
@@ -260,6 +260,7 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 <h2 id="s14">14. Version history</h2>
 <table>
 <tr><th>Version</th><th>What's new</th></tr>
+<tr><td><b>1.02 beta</b></td><td>Clicking a callsign on the panadapter highlights (in green) its row in Spot DX and scrolls it into view; new <b>Dist km</b> column (great-circle distance from your locator to the country).</td></tr>
 <tr><td><b>1.01 beta</b></td><td>Clicking a frequency (SmartSDR may re-centre the panadapter) no longer clears the decoded channels and callsigns.</td></tr>
 <tr><td><b>1.0 beta</b></td><td>First release of Flex Multimode Decoder: the same features as SDRConnect MM Decoder 1.9.2 that apply to a Flex (HF and 6 m) over SmartSDR API / DAX IQ: CW, RTTY, PSK31/63, AMTOR/SITOR and NAVTEX, PACTOR, WSPR, 300 baud HF Packet; automatic mode recognition; spots on the radio panadapter; Spot DX with flag, Mode and bearing (Dir °); customizable decoder windows; Italian and English online help; PDF manual.</td></tr>
 </table>

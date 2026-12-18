@@ -158,6 +158,7 @@ class SpectrumView(ttk.Frame):
         self.pw.add(self.wf, minsize=self.MIN_H, stretch="always")
         for cv in (self.spec, self.wf):
             cv.bind("<Double-Button-1>", self._dbl)
+            cv.bind("<ButtonRelease-1>", self._click)
             cv.bind("<Motion>", self._motion)
             cv.bind("<Button-3>", self._ctx)
             cv.bind("<MouseWheel>", self._wheel)
@@ -199,6 +200,18 @@ class SpectrumView(ttk.Frame):
     def _freq_at(self, x):
         lo, hi = self.win
         return lo + max(0.0, min(1.0, x / max(self.W, 1))) * (hi - lo)
+
+    on_call_click = None
+
+    def _click(self, ev):
+        """Clic (senza trascinare) su un nominativo del panadapter: avvisa la finestra per evidenziarlo in Spot DX."""
+        d0 = getattr(self, "_drag0", None)
+        if d0 and abs(ev.x - d0[0]) > 4:
+            return
+        for x0, y0, x1, y1, call in getattr(self, "_hits", ()):
+            if x0 - 3 <= ev.x <= x1 + 3 and y0 - 3 <= ev.y <= y1 + 3 and self.on_call_click:
+                self.on_call_click(call)
+                return
 
     def _dbl(self, ev):
         if self.key:
@@ -414,6 +427,7 @@ class SpectrumView(ttk.Frame):
         # (niente strisce sul panadapter)
         chans = sorted(snap["channels"], key=lambda c: c["freq"])
         last_x = last_cx = -999
+        self._hits = []
         off = float(getattr(self, "dbm_offset", 0.0))
         for i, c in enumerate(chans):
             if not (lo <= c["freq"] <= hi):
@@ -432,8 +446,11 @@ class SpectrumView(ttk.Frame):
             cv.create_polygon(x - 5, ty - 9, x + 5, ty - 9, x, ty, outline=col, fill="", width=1)
             if lab and x - last_cx >= 70:
                 last_cx = x
-                cv.create_text(x, max(ty - 24, top + 8), text=lab[0], fill=GOOD if lab[1] else "#ffffff",
-                               font=FONT_B, anchor="s")
+                it = cv.create_text(x, max(ty - 24, top + 8), text=lab[0], fill=GOOD if lab[1] else "#ffffff",
+                                    font=FONT_B, anchor="s")
+                bb = cv.bbox(it)
+                if bb:
+                    self._hits.append((bb[0], bb[1], bb[2], bb[3], lab[0]))
             if x - last_x >= 40:                              # evita testi sovrapposti tra canali vicini
                 last_x = x
                 lvl = float(cols[k]) + off
@@ -875,12 +892,13 @@ SORT_KEYS = {
     "entity": lambda s: s.get("entity") or "~", "snr": lambda s: s["snr"], "qual": lambda s: s.get("quality", 0), "wpm": lambda s: s["wpm"],
     "mode": lambda s: s.get("mode", "CW"),
     "dir": lambda s: s.get("_dir", 999),
+    "dist": lambda s: s.get("_dist", 10 ** 6),
     "status": lambda s: {NEW_DXCC: 0, NEW_BAND: 1, WORKED: 2}.get(s.get("status", ""), 3),
 }
 SPOT_COLS = (("utc", "UTC", 62, "center"), ("age", "Età", 56, "center"),
              ("call", "Nominativo", 120, "w"), ("freq", "kHz", 86, "e"), ("mode", "Modo", 70, "center"),
              ("band", "Banda", 60, "center"), ("entity", "Paese", 210, "w"), ("dir", "Dir °", 54, "center"),
-             ("status", "Stato", 110, "center"),
+             ("dist", "Dist km", 70, "e"), ("status", "Stato", 110, "center"),
              ("snr", "dB", 50, "center"), ("qual", "Q%", 50, "center"),
              ("wpm", "WPM/Bd", 70, "center"))
 
@@ -900,8 +918,8 @@ class ColumnCustomizer:
         try:
             d = json.loads(load() or "{}")
             o = [k for k in d.get("order", []) if k in self.default]
-            if "dir" in self.default and "dir" not in o:         # disposizione salvata prima della colonna Dir: nuovo ordine
-                o = []
+            if ("dir" in self.default and "dir" not in o) or ("dist" in self.default and "dist" not in o and "dir" in o):
+                o = []                                           # disposizione salvata prima delle colonne Dir / Dist: nuovo ordine
             self.order = o + [k for k in self.order if k not in o]
             for k, v in d.get("width", {}).items():
                 if k in self.width:
@@ -1147,6 +1165,7 @@ class App(tk.Tk):
         self.main_pw.pack(fill="both", expand=True, padx=10, pady=(4, 0))
         self.view = SpectrumView(self.main_pw, self._tune, self._motion)
         self.view.on_context = self.open_decoder_at
+        self.view.on_call_click = self._pick_call_on_spots
         self.view.call_label = self._call_label
         self.bottom = ttk.Frame(self.main_pw)
         self.main_pw.add(self.view, minsize=60, stretch="always")
@@ -1192,6 +1211,7 @@ class App(tk.Tk):
         self.nb = nb
         tab = ttk.Frame(nb)
         nb.add(tab, text="Spot DX")
+        self.spot_tab = tab
         self.spot_tv = ttk.Treeview(tab, columns=[c[0] for c in SPOT_COLS], show="headings")
         def _save_cols(js):
             self.cfg.spot_cols = js
@@ -1205,6 +1225,7 @@ class App(tk.Tk):
         self.spot_tv.tag_configure(NEW_DXCC, background="#7a3b00", foreground="#ffe6c2", font=FONT_B)
         self.spot_tv.tag_configure(NEW_BAND, background="#52480a", foreground="#fff2a8")
         self.spot_tv.tag_configure(WORKED, foreground="#7d8a97")
+        self.spot_tv.tag_configure("pick", background="#0b6b3a", foreground="#ffffff", font=FONT_B)   # call scelto sul panadapter
         self.spot_tv.bind("<Double-Button-1>", self._spot_dbl)
         self.spot_tv.bind("<Button-3>", self._spot_menu)
         self.menu = tk.Menu(self, tearoff=0, bg=PANEL2, fg=FG)
@@ -1886,11 +1907,24 @@ class App(tk.Tk):
             return None
         return bearing(home, pos)
 
+    def _distance_of(self, s):
+        """Distanza (km) dal tuo locatore al centro del paese del nominativo; None se non calcolabile."""
+        from .geo import grid_to_latlon, distance_km
+        ent = s.get("entity") or ""
+        home = grid_to_latlon(getattr(self.cfg, "my_grid", ""))
+        if not ent or home is None:
+            return None
+        pos = self.dxcc.latlon(ent)
+        if pos is None:
+            return None
+        return distance_km(home, pos)
+
     def _spot_values(self, s, now):
         b = self._bearing_of(s)
+        d = self._distance_of(s)
         return (time.strftime("%H:%M", time.gmtime(s["time"])), fmt_age(now - s.get("heard", s["time"])), s["call"],
                 f"{s['freq_khz']:.1f}", s.get("mode", "CW"), s.get("band") or "", self._entity_cell(s),
-                "" if b is None else f"{b}°", STATUS_LABEL.get(s.get("status", ""), ""), s["snr"],
+                "" if b is None else f"{b}°", "" if d is None else f"{d:,}".replace(",", "."), STATUS_LABEL.get(s.get("status", ""), ""), s["snr"],
                 s.get("quality", ""), s["wpm"])
 
     def _refresh_spots(self):
@@ -1901,16 +1935,30 @@ class App(tk.Tk):
             for s in rows:
                 b = self._bearing_of(s)
                 s["_dir"] = 999 if b is None else b
+        elif key == "dist":
+            for s in rows:
+                d = self._distance_of(s)
+                s["_dist"] = 10 ** 6 if d is None else d
         rows.sort(key=SORT_KEYS[key], reverse=rev)
         tv.delete(*tv.get_children())
         self.iid_spot = {}
+        pick = getattr(self, "_pick_call", None)
+        if pick and time.time() > getattr(self, "_pick_until", 0):
+            pick = self._pick_call = None
+        first = None
         for s in rows[:600]:
             tag = s.get("status") or ""
-            iid = tv.insert("", "end", values=self._spot_values(s, now), tags=(tag,) if tag else ())
+            tags = ((tag,) if tag else ()) + (("pick",) if pick and s["call"] == pick else ())
+            iid = tv.insert("", "end", values=self._spot_values(s, now), tags=tags)
             self.iid_spot[iid] = s
+            if pick and s["call"] == pick and first is None:
+                first = iid
         for c, t, *_ in SPOT_COLS:
             arrow = (" ▼" if rev else " ▲") if c == key else ""
             tv.heading(c, text=t + arrow)
+        if first is not None and getattr(self, "_pick_scroll", False):
+            self._pick_scroll = False
+            tv.see(first)
 
     def _add_spot(self, sp):
         self.spots_all.insert(0, sp)
@@ -1930,6 +1978,17 @@ class App(tk.Tk):
     def _selected_spot(self):
         sel = self.spot_tv.selection()
         return self.iid_spot.get(sel[0]) if sel else None
+
+    def _pick_call_on_spots(self, call):
+        """Clic su un nominativo del panadapter: la riga del suo spot in Spot DX viene evidenziata e portata in vista."""
+        self._pick_call, self._pick_until, self._pick_scroll = call, time.time() + 60.0, True
+        try:
+            self.nb.select(self.spot_tab)
+        except Exception:
+            pass
+        self._refresh_spots()
+        if not any(s["call"] == call for s in self.spots_all if self._passes(s)):
+            self._log(f"{call}: nessuno spot in elenco (filtri attivi?)")
 
     def _spot_dbl(self, _e):
         s = self._selected_spot()

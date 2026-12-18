@@ -93,3 +93,10 @@ def bearing(a, b):
     y = math.sin(lo2 - lo1) * math.cos(la2)
     x = math.cos(la1) * math.sin(la2) - math.sin(la1) * math.cos(la2) * math.cos(lo2 - lo1)
     return int(round((math.degrees(math.atan2(y, x)) + 360.0) % 360.0)) % 360
+
+
+def distance_km(a, b):
+    """Distanza sul cerchio massimo (km) tra a=(lat,lon) e b=(lat,lon)."""
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return int(round(2 * 6371.0 * math.asin(min(1.0, math.sqrt(h)))))

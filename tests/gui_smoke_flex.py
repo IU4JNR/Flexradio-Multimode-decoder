@@ -42,6 +42,32 @@ app._band("20m")
 wait(lambda: any(c.startswith("slice set 0 mode=CW") for c in fake.cmds), 4)
 assert app.cfg.wide_band == "" and any(c.startswith("slice set 0 mode=CW") for c in fake.cmds), fake.cmds[-8:]
 print("GEN HF / bande OK")
+# distanza basata sul locatore + clic sul call del panadapter evidenzia lo spot
+from flexcw.gui import SPOT_COLS
+cols = [c[0] for c in SPOT_COLS]
+assert cols.index("dist") == cols.index("dir") + 1
+app.cfg.my_grid = "JN55"
+jp = {"time": time.time(), "call": "JA1QRS", "freq_khz": 14065.0, "band": "20m", "snr": 20, "wpm": 20, "entity": "Japan", "mode": "CW"}
+d = app._distance_of(jp)
+assert d and 9000 < d < 10200, d
+vals = app._spot_values(jp, time.time())
+assert vals[cols.index("dist")] == f"{d:,}".replace(",", "."), vals
+app.spots_all.insert(0, jp)
+app._refresh_spots()
+class Ev:  # clic senza trascinare sul nominativo
+    x, y = 30, 20
+app.view._drag0 = (30, (0, 1))
+app.view._hits = [(10, 10, 50, 30, "JA1QRS")]
+app.view._click(Ev)
+app.update()
+assert app._pick_call == "JA1QRS"
+picked = [i for i in app.spot_tv.get_children() if "pick" in app.spot_tv.item(i, "tags")]
+assert len(picked) == 1 and app.iid_spot[picked[0]]["call"] == "JA1QRS", picked
+Ev.x = 400
+app.view._click(Ev)                                  # fuori dal nominativo: non cambia nulla
+assert app._pick_call == "JA1QRS"
+print("distanza e evidenziazione OK")
+
 HF = ("mode_cw", "mode_rtty", "mode_pactor", "mode_amtor", "mode_psk31", "mode_psk63", "mode_hfpacket")
 app._band("20m"); app.update()
 assert all(bool(getattr(app.cfg, k)) for k in HF) and app.cfg.mode_auto and not app.cfg.mode_wspr

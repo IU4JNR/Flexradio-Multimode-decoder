@@ -88,7 +88,7 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 <tr><th>Zona</th><th>Cosa mostra</th></tr>
 <tr><td><b>Panadapter</b></td><td>Spettro della banda decodificata. Ogni canale è indicato da un <b>triangolino vuoto</b> sopra il picco con il livello in dBm. Il triangolino è <b style="color:#1f9d4d">verde</b> quando il segnale è stato decodificato bene (nominativo riconosciuto o testo valido), bianco altrimenti. Una <b>linea sottile e tenue</b> segna il cursore dello slice attivo con la frequenza esatta.</td></tr>
 <tr><td><b>Waterfall</b></td><td>Cronologia dello spettro. Doppio clic = sintonizza lo slice attivo (solo dentro il bandplan).</td></tr>
-<tr><td><b>Spot DX</b></td><td>Ogni nominativo decodificato: ora, età, nominativo, kHz, modo, banda, paese con bandiera, <b>direzione in gradi (Dir °)</b>, stato (nuovo DXCC / nuova banda / già lavorato), dB, Q%, modo, WPM o baud.</td></tr>
+<tr><td><b>Spot DX</b></td><td>Ogni nominativo decodificato: ora, età, nominativo, kHz, modo, banda, paese con bandiera, <b>direzione in gradi (Dir °)</b>, <b>distanza in km (Dist km)</b>, stato (nuovo DXCC / nuova banda / già lavorato), dB, Q%, modo, WPM o baud.</td></tr>
 <tr><td><b>Canali attivi</b></td><td>Tutti i segnali in decodifica in questo momento con il testo ricevuto.</td></tr>
 <tr><td><b>Spot RBN</b></td><td>Spot del Reverse Beacon Network, in <b style="color:#1f9d4d">verde</b> sul panadapter con nominativo e linea.</td></tr>
 <tr><td><b>PACKET HF</b></td><td>Messaggi del Packet HF 300 baud.</td></tr>
@@ -241,7 +241,7 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 <tr><th>Impostazione</th><th>Significato</th></tr>
 <tr><td>Nominativo (spotter)</td><td>Il tuo call, usato dal cluster telnet e dagli spot.</td></tr>
 <tr><td>Soglia di rilevamento (dB)</td><td>Quanto un picco deve superare il rumore.</td></tr>
-<tr><td>Il tuo locatore (Maidenhead)</td><td>Serve per la direzione azimutale (colonna Dir °) in Spot DX, es. JN55. L'azimut è calcolato sul cerchio massimo verso il centro del paese del nominativo (con cty.dat, altrimenti una tabella approssimata).</td></tr>
+<tr><td>Il tuo locatore (Maidenhead)</td><td>Serve per la direzione azimutale (colonne Dir ° e Dist km) in Spot DX, es. JN55. Azimut e distanza sono calcolati sul cerchio massimo verso il centro del paese del nominativo (con cty.dat, altrimenti una tabella approssimata).</td></tr>
 <tr><td>Correzione livello (dB)</td><td>Trasforma i dBFS in dBm.</td></tr>
 <tr><td>Velocità / canale DAX IQ</td><td>Vedi capitolo 8.</td></tr>
 <tr><td>Cambiando banda sposta anche lo slice attivo</td><td>Il menu banda porta anche lo slice (CW; GEN HF in USB).</td></tr>
@@ -259,6 +259,7 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 <h2 id="s14">14. Novità delle versioni</h2>
 <table>
 <tr><th>Versione</th><th>Novità</th></tr>
+<tr><td><b>1.02 beta</b></td><td>Un clic sul nominativo sul panadapter evidenzia (in verde) la sua riga in Spot DX e la porta in vista; nuova colonna <b>Dist km</b> (distanza dal tuo locatore al paese, sul cerchio massimo).</td></tr>
 <tr><td><b>1.01 beta</b></td><td>Cliccando su una frequenza (SmartSDR può ricentrare il panadapter) i canali e i nominativi decodificati non vengono più cancellati.</td></tr>
 <tr><td><b>1.0 beta</b></td><td>Prima versione di Flex Multimode Decoder: stesse funzioni di SDRConnect MM Decoder 1.9.2 applicabili alla Flex (HF e 6 m) su SmartSDR API / DAX IQ: CW, RTTY, PSK31/63, AMTOR/SITOR e NAVTEX, PACTOR, WSPR, Packet HF 300 baud; riconoscimento automatico del modo; spot sul panadapter della radio; Spot DX con bandiera, Modo e direzione (Dir °); finestre di decodifica personalizzabili; guida in linea in italiano e inglese; manuale PDF.</td></tr>
 </table>
