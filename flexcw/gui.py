@@ -444,9 +444,15 @@ class SpectrumView(ttk.Frame):
             if lab and lab[1]:
                 col = GOOD
             cv.create_polygon(x - 5, ty - 9, x + 5, ty - 9, x, ty, outline=col, fill="", width=1)
-            if lab and x - last_cx >= 70:
-                last_cx = x
-                it = cv.create_text(x, max(ty - 24, top + 8), text=lab[0], fill=GOOD if lab[1] else "#ffffff",
+            if lab and c.get("ndb") and c["freq"] > c["ndb"]:
+                lab = None                                    # radiofaro con nota: il nome si mostra una volta sola, sulla portante
+            lx = x
+            if lab and c.get("ndb"):
+                lx = self._x(c["ndb"])                        # ... alla frequenza centrale (portante senza nota)
+                cv.create_line(lx, ty - 22, lx, ty - 8, fill=GOOD, dash=(2, 2))
+            if lab and lx - last_cx >= 70:
+                last_cx = lx
+                it = cv.create_text(lx, max(ty - 24, top + 8), text=lab[0], fill=GOOD if lab[1] else "#ffffff",
                                     font=FONT_B, anchor="s")
                 bb = cv.bbox(it)
                 if bb:

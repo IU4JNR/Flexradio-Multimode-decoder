@@ -54,6 +54,7 @@ class SpotManager:
             return
         fk = ch.freq / 1000.0
         now = time.time()
+        fk = self._ndb_carrier(ch, w, fk, now)
         prev = self.seen.get(w)
         if prev and abs(prev[0] - fk) < 0.3 and now - prev[1]["heard"] < self.cfg.dupe_minutes * 60:
             prev[1]["heard"] = now
@@ -66,6 +67,30 @@ class SpotManager:
                   quality=int(round(ch.dec.quality * 100)), band="LF", entity="", cont="", status="", heard=now)
         self.seen[w] = (fk, sp)
         self.emit(sp)
+
+    NDB_SIDE_MIN, NDB_SIDE_MAX = 150.0, 3000.0       # distanza (Hz) tra le due bande laterali della nota (es. 263 e 265 kHz)
+
+    def _ndb_carrier(self, ch, w, fk, now):
+        """Un radiofaro con nota (MCW) compare con lo stesso identificativo sulle due bande laterali (es. 263 e 265 kHz):
+        si presenta UN solo nominativo, alla frequenza della portante centrale (264 kHz), e le due laterali non
+        vengono spottate. Ritorna la frequenza (kHz) da usare per lo spot."""
+        if getattr(ch, "ndb_carrier", None):
+            return ch.ndb_carrier / 1000.0
+        dets = self.__dict__.setdefault("ndb_seen", {}).setdefault(w, [])
+        dets[:] = [d for d in dets if now - d["t"] < 300.0 and d["ch"] is not ch]
+        dets.append(dict(ch=ch, f=ch.freq, t=now))
+        for d in dets[:-1]:
+            if self.NDB_SIDE_MIN <= abs(d["f"] - ch.freq) <= self.NDB_SIDE_MAX:
+                carrier = 0.5 * (d["f"] + ch.freq)
+                ch.ndb_carrier = d["ch"].ndb_carrier = carrier
+                for old in [self.seen.get(w)]:                    # ritira lo spot fatto su una banda laterale
+                    if old and abs(old[0] * 1000.0 - d["f"]) < 300.0 or old and abs(old[0] * 1000.0 - ch.freq) < 300.0:
+                        old[1]["removed"] = True
+                        if self.on_remove:
+                            self.on_remove(old[1], w)
+                        self.seen.pop(w, None)
+                return carrier / 1000.0
+        return fk
 
     def on_word(self, ch, word):
         cfg = self.cfg

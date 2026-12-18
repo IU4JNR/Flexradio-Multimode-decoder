@@ -702,7 +702,8 @@ class SkimmerEngine:
             chans = [dict(id=c.id, freq=c.freq, snr=c.snr, wpm=c.wpm, text=c.text[-48:],
                           call=c.call, calls=dict(sorted(c.call_hits.items(), key=lambda kv: -kv[1])[:4]), good=c.dec.quality if c.dec else 0.0,
                           raw=c.raw[-1500:], rawn=c.rawn, mode=c.mode_label,
-                          drift=c.freq - (c.freq0 if c.freq0 is not None else c.freq))
+                          drift=c.freq - (c.freq0 if c.freq0 is not None else c.freq),
+                          ndb=getattr(c, "ndb_carrier", None))
                      for c in self.channels.values()]
             if self.ranges is None:
                 ranges = None

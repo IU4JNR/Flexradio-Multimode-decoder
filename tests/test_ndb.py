@@ -11,13 +11,13 @@ from flexcw.bands import all_ranges, eff_plan
 from flexcw.spots import SpotManager
 
 
-def run(stations, secs=60):
+def run(stations, secs=60, removed=None):
     cfg = Config()
     cfg.min_spot_snr = 3.0
     cfg.wide_band = "LF/NDB"
     cfg.mode_auto = False
     spots = []
-    sm = SpotManager(cfg, spots.append)
+    sm = SpotManager(cfg, spots.append, on_remove=(lambda sp, w: removed.append(sp)) if removed is not None else None)
     eng = SkimmerEngine(192000, 350_000, cfg, sm.on_word)
     cw, dig, _ = all_ranges(cfg, 350_000, 192000)
     assert cw and not dig, (cw, dig)
@@ -37,6 +37,18 @@ def test_ndb_idents():
     assert "ABC" in got and abs(got["ABC"]["freq_khz"] - 330.0) < 0.6, got.keys()
     assert "XY" in got and abs(got["XY"]["freq_khz"] - 370.0) < 0.6, got.keys()
     assert got["ABC"]["mode"] == "NDB" and got["ABC"]["band"] == "LF"
+
+
+def test_sidebands_give_one_call_on_carrier():
+    """KAV: nota a 263 e 265 kHz, portante senza nota a 264: un solo nominativo, a 264."""
+    st = [(-87000, 10, "KAV KAV KAV KAV KAV ", 1.0), (-85000, 10, "KAV KAV KAV KAV KAV ", 1.0)]   # 263 / 265 kHz (centro 350)
+    # centro 350 kHz: 263 -> -87000, 265 -> -85000
+    removed = []
+    spots, sm = run(st, secs=70, removed=removed)
+    live = [s for s in spots if not s.get("removed")]
+    print("spot:", [(s["call"], s["freq_khz"]) for s in spots], "ritirati:", len(removed))
+    assert len(live) == 1 and live[0]["call"] == "KAV", live
+    assert abs(live[0]["freq_khz"] - 264.0) < 0.3, live[0]["freq_khz"]
 
 
 def test_single_group_not_spotted():
@@ -59,4 +71,5 @@ def test_single_group_not_spotted():
 if __name__ == "__main__":
     test_single_group_not_spotted()
     test_ndb_idents()
+    test_sidebands_give_one_call_on_carrier()
     print("OK")
