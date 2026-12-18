@@ -7,6 +7,8 @@ from .morse import KeyDecoder
 from .lexicon import split_word
 from .digital import Ddc, RttyDecoder, PskMulti, FskMulti, plausible
 
+SPUR_S = 3.0              # portante CW sempre accesa per piu' di cosi' = segnale spurio
+AFC_GAIN = 0.6           # guadagno del filtro AFC per ogni stima (100 ms)
 FRAME_RATE = 200.0       # frame/s per l'inviluppo (5 ms)
 BLOCK_FRAMES = 20        # frame per blocco (100 ms)
 MAX_DIG = 16             # canali digitali (RTTY/PSK) contemporanei
@@ -16,11 +18,22 @@ RTTY_SEP_HZ = 170.0
 class Channel:
     _next = 1
 
+    @property
+    def freq(self):
+        return self._freq
+
+    @freq.setter
+    def freq(self, v):
+        self._freq = v
+        if self.freq0 is None and v:
+            self.freq0 = v
+
     def __init__(self, b, t):
         self.id = Channel._next
         Channel._next += 1
         self.bin = b
-        self.freq = 0.0
+        self.freq0 = None        # frequenza alla prima rilevazione (per mostrare la deriva seguita dall'AFC)
+        self._freq = 0.0
         self.hi = 0.0
         self.noise = 1.0
         self.snr = 0.0
@@ -42,11 +55,19 @@ class Channel:
         self.pl = 1.0            # frazione (EMA) di caratteri plausibili
         self.nch = 0             # caratteri plausibili decodificati
         self.since = t
+        self.call_hits = {}      # nominativi decodificati su questo canale -> quante volte
+        self.pinned = False      # canale aperto a mano (finestra di decodifica): non scade e non viene scartato
+        self.on_since = None     # da quando la portante e' sempre accesa (spur senza manipolazione)
 
     @property
     def mode_label(self):
         if self.mode == "RTTY":
-            return (self.dig.label() if self.dig else "") or "RTTY"
+            lab = (self.dig.label() if self.dig else "") or "RTTY"
+            if lab == "AMTOR-FEC":                      # SITOR-B sulle frequenze NAVTEX
+                from .bands import navtex_of
+                if navtex_of(self.freq) is not None:
+                    return "NAVTEX"
+            return lab
         if self.mode == "PSK":
             return (self.dig.baud_label() if self.dig else "") or "PSK"
         return "CW"
@@ -101,6 +122,10 @@ class SkimmerEngine:
             self.nf = None
             self.blk = 0
             self.clock = 0.0
+            self.cand_seen = {}     # (tipo, bin) -> [primo istante, ultimo istante, conteggio]: conferma dei segnali
+            self.med_ref = None     # riferimento della potenza mediana per frame (antidisturbo impulsivo)
+            self.n_blank = 0
+            self.n_bad_frames = 0       # frame scartati come disturbo impulsivo (statistica)
 
     def _mask(self, ranges):
         n = self.N
@@ -221,7 +246,52 @@ class SkimmerEngine:
         k = int(0.4 * w)
         return np.partition(win, k, axis=1)[:, k]
 
+    IMPULSE_K = 4.0                 # un frame con la mediana dei bin > 4x il riferimento (6 dB) e' un disturbo a larga banda
+
+    def _blank_impulses(self, P):
+        """Fulmini e disturbi impulsivi alzano tutti i bin insieme: si riconoscono dalla mediana per frame
+        (un segnale stretto, anche fortissimo, non la sposta). I frame disturbati si sostituiscono col rumore stimato.
+        Ritorna (P pulito, True se tutto il blocco e' disturbato)."""
+        med = np.median(P, axis=1)
+        if self.med_ref is None:
+            self.med_ref = float(np.median(med))
+        bad = med > self.IMPULSE_K * self.med_ref
+        self.n_bad_frames += int(bad.sum())
+        if bad.all():
+            self.n_blank += 1
+            if self.n_blank > 12:                        # innalzamento duraturo (non impulsivo): si adegua il riferimento
+                self.med_ref, self.n_blank = float(np.median(med)), 0
+            return P, True
+        self.n_blank = 0
+        self.med_ref = 0.97 * self.med_ref + 0.03 * float(np.median(med[~bad]))
+        if bad.any():
+            P = P.copy()
+            P[bad] = self.nf if self.nf is not None else np.median(P[~bad], axis=0)
+        return P, False
+
+    def _confirm(self, kind, b):
+        """Un nuovo canale nasce solo se il picco e' presente in modo continuo per almeno confirm_s secondi."""
+        t = self.clock
+        key = None
+        for k in self.cand_seen:
+            if k[0] == kind and abs(k[1] - b) <= 2:
+                key = k
+                break
+        if key is None:
+            key = (kind, int(b))
+        e = self.cand_seen.get(key)
+        if e is None or t - e[1] > 0.8:
+            e = [t, t, 1]
+        else:
+            e[1] = t
+            e[2] += 1
+        self.cand_seen[key] = e
+        return t - e[0] >= getattr(self.cfg, "confirm_s", 0.6) and e[2] >= 3
+
     def _update(self, P):
+        P, blanked = self._blank_impulses(P)
+        if blanked:
+            return                                       # blocco travolto da un disturbo: niente rilevamento ne' decodifica
         avgp = P.mean(axis=0)
         self.avg = avgp.copy() if self.avg is None else 0.75 * self.avg + 0.25 * avgp
         self.blk += 1
@@ -236,8 +306,7 @@ class SkimmerEngine:
                 self.nf = np.where(self.nf > 4.0 * nf, nf, 0.8 * self.nf + 0.2 * nf)
         if self.blk < 8:
             return
-        if self.blk % 2 == 0:
-            self._detect()
+        self._detect()                       # a ogni blocco (100 ms): l'AFC segue piu' in fretta
         self._decode(P)
 
     def _detect(self):
@@ -245,10 +314,15 @@ class SkimmerEngine:
         thr = 10 ** (self.cfg.detect_db / 10)
         mx = np.maximum.reduce([np.roll(a, k) for k in (-2, -1, 1, 2)])
         cand = np.where((a / nf > thr) & (a >= mx) & self.valid_cw)[0]
+        cand = [b for b in cand if self._narrow(a, int(b))]      # rumori e disturbi a larga banda: non si decodificano
         for k in [k for k, v in self.ignored.items() if v < t]:
             del self.ignored[k]
+        for k in [k for k, v in self.cand_seen.items() if t - v[1] > 2.0]:
+            del self.cand_seen[k]
         for cid in self.dead:
-            self.channels.pop(cid, None)
+            c = self.channels.get(cid)
+            if c is not None and not c.pinned:
+                self.channels.pop(cid, None)
         self.dead = set()
         self._detect_dig(a, nf, mx, thr)
         for b in cand:
@@ -263,7 +337,7 @@ class SkimmerEngine:
                     ch = c
                     break
             if ch is None:
-                if len(self.channels) >= self.cfg.max_channels:
+                if len(self.channels) >= self.cfg.max_channels or not self._confirm("cw", b):
                     continue
                 ch = Channel(int(b), t)
                 ch.dec = KeyDecoder(self.dt)
@@ -279,10 +353,54 @@ class SkimmerEngine:
             ch.freq = self.center + (ch.afc - N // 2) * self.df
         self._check_dig(t)
         for cid in [i for i, c in self.channels.items()
-                    if t - c.last_seen > self.cfg.channel_timeout]:
+                    if t - c.last_seen > self.cfg.channel_timeout and not c.pinned]:
             c = self.channels.pop(cid)
             if c.word and self.on_word:
                 self._finish_word(c)
+
+    def filter_half(self):
+        """Semi-larghezza (in bin) del filtro di decodifica CW: larghezza = (2h+1) bin da ~47 Hz."""
+        bw = float(getattr(self.cfg, "cw_bw", 150.0))
+        return int(np.clip(round((bw / self.df - 1.0) / 2.0), 0, 6))
+
+    def add_manual(self, freq_hz):
+        """Apre (o aggancia) un canale CW alla frequenza data anche se non c'e' ancora un segnale:
+        resta attivo finche' la finestra di decodifica e' aperta. Restituisce (id, freq) o None."""
+        with self.lock:
+            if self.avg is None:
+                return None
+            N = self.N
+            b = int(round((freq_hz - self.center) / self.df)) + N // 2
+            if not 3 <= b < N - 3:
+                return None
+            for c in self.channels.values():
+                if c.mode == "CW" and abs(c.bin - b) <= 2:
+                    c.pinned = True
+                    return c.id, c.freq
+            ch = Channel(b, self.clock)
+            ch.dec = KeyDecoder(self.dt)
+            ch.pinned = True
+            ch.afc = float(b)
+            ch.freq = self.center + (b - N // 2) * self.df
+            ch.hi = float(np.sqrt(2.0 * self.avg[b - 1:b + 2].sum()))
+            self.channels[ch.id] = ch
+            return ch.id, ch.freq
+
+    def unpin(self, cid):
+        with self.lock:
+            c = self.channels.get(cid)
+            if c is not None:
+                c.pinned = False
+                c.last_seen = self.clock
+
+    def _narrow(self, a, b):
+        """Un tono CW e' stretto: a 3-4 bin (140-190 Hz) di distanza lo spettro e' molto piu' basso del picco.
+        Rumore, disturbi e fruscio a larga banda sollevano anche i bin vicini e vengono scartati."""
+        N = len(a)
+        if b < 5 or b > N - 6:
+            return True
+        side = max(float(a[b - 4:b - 2].mean()), float(a[b + 3:b + 5].mean()))
+        return a[b] >= 2.0 * side
 
     def _afc_update(self, ch, a):
         """AFC: stima fine della frequenza (interpolazione parabolica) filtrata, cosi' il canale
@@ -295,7 +413,7 @@ class SkimmerEngine:
         if ch.afc is None or abs(est - ch.afc) > 2.5:
             ch.afc = est
         else:
-            ch.afc += 0.25 * (est - ch.afc)
+            ch.afc += AFC_GAIN * (est - ch.afc)
         # il bin del canale segue la stima (con isteresi) quando la deriva supera mezzo bin
         nb = int(round(ch.afc))
         if nb != b and 2 <= nb < len(a) - 2 and a[nb] >= 0.6 * a[b]:
@@ -303,20 +421,31 @@ class SkimmerEngine:
 
     def _decode(self, P):
         nf = self.nf
+        h = self.filter_half()
         for ch in list(self.channels.values()):
             if ch.mode != "CW":
                 continue
             b = ch.bin
-            a = np.sqrt(P[:, b - 1:b + 2].sum(axis=1))
+            lo, hi = max(b - h, 0), min(b + h + 1, P.shape[1])      # filtro di decodifica: 2h+1 bin
+            a = np.sqrt(P[:, lo:hi].sum(axis=1))
             top = float(np.partition(a, -3)[-3])
             ch.hi = 0.4 * ch.hi + 0.6 * top if top > ch.hi else 0.985 * ch.hi + 0.015 * top
-            n = float(np.sqrt(nf[b - 1:b + 2].sum()))
+            n = float(np.sqrt(nf[lo:hi].sum()))
             ch.noise = n
             ch.snr = 20 * np.log10(max(ch.hi, 1e-12) / max(n, 1e-12))
             if ch.hi < 2.0 * n:
                 continue
             thi = n + 0.5 * (ch.hi - n)
             tlo = n + 0.35 * (ch.hi - n)
+            if float(a.min()) > tlo:                      # tutto il blocco e' "acceso": portante senza manipolazione
+                if ch.on_since is None:
+                    ch.on_since = self.clock
+                elif self.clock - ch.on_since > SPUR_S and not ch.pinned:     # segnale spurio / battimento: non e' CW
+                    self.ignored[ch.bin] = self.clock + 120.0
+                    self.dead.add(ch.id)
+                    continue
+            else:
+                ch.on_since = None
             txt = ch.dec.feed(a.tolist(), thi, tlo)
             if txt:
                 self._text(ch, txt)
@@ -327,7 +456,7 @@ class SkimmerEngine:
         ch.raw = (ch.raw + txt)[-4000:]
         ch.rawn += len(txt)
         qmin = getattr(self.cfg, "min_quality", 0.0)
-        if ch.dec.letters >= 10 and ch.dec.quality < 0.6 * qmin:
+        if ch.dec.letters >= 10 and ch.dec.quality < 0.6 * qmin and not ch.pinned:
             self.ignored[ch.bin] = self.clock + 30.0       # blocca il rumore per 30 s
             self.dead.add(ch.id)
         if ch.dec.letters >= 6 and ch.dec.quality < qmin:
@@ -384,13 +513,14 @@ class SkimmerEngine:
             if ok:
                 c.last_seen = t
                 if c.mode == "RTTY":
-                    for key in ("bin", "bin2"):
-                        bb = getattr(c, key)
-                        w = a[bb - 1:bb + 2]
-                        nb = bb + int(np.argmax(w)) - 1
-                        if nb != bb and a[nb] > 1.3 * a[bb] and 3 <= nb < N - 3:
-                            setattr(c, key, nb)
-                    c.afc = 0.5 * (self._frac(a, c.bin) + self._frac(a, c.bin2))
+                    if self.cfg.afc:                         # AFC: i due toni seguono la deriva
+                        for key in ("bin", "bin2"):
+                            bb = getattr(c, key)
+                            w = a[bb - 1:bb + 2]
+                            nb = bb + int(np.argmax(w)) - 1
+                            if nb != bb and a[nb] > 1.1 * a[bb] and 3 <= nb < N - 3:
+                                setattr(c, key, nb)
+                        c.afc = 0.5 * (self._frac(a, c.bin) + self._frac(a, c.bin2))
                 else:
                     if self.cfg.afc:
                         self._afc_update(c, a)
@@ -423,6 +553,8 @@ class SkimmerEngine:
                 if abs((f2 - f1) * self.df - RTTY_SEP_HZ) > 40.0:
                     pair = None
             if pair is not None:
+                if not self._confirm("rtty", b):
+                    continue
                 ch = Channel(b, t)
                 ch.mode, ch.bin2 = "RTTY", pair
                 ch.afc = 0.5 * (f1 + f2)
@@ -441,6 +573,8 @@ class SkimmerEngine:
                 continue
             if p31 or p63:
                 if self.valid_cw[b] and getattr(self.cfg, "mode_cw", True):
+                    continue
+                if not self._confirm("psk", b):
                     continue
                 bauds = tuple(x for x, on in ((31.25, p31), (62.5, p63)) if on)
                 ch = Channel(b, t)
@@ -528,8 +662,9 @@ class SkimmerEngine:
                 return None
             spec = (10 * np.log10(self.avg / self.norm + 1e-20)).astype(np.float32)
             chans = [dict(id=c.id, freq=c.freq, snr=c.snr, wpm=c.wpm, text=c.text[-48:],
-                          call=c.call, good=c.dec.quality if c.dec else 0.0,
-                          raw=c.raw[-1500:], rawn=c.rawn, mode=c.mode_label)
+                          call=c.call, calls=dict(sorted(c.call_hits.items(), key=lambda kv: -kv[1])[:4]), good=c.dec.quality if c.dec else 0.0,
+                          raw=c.raw[-1500:], rawn=c.rawn, mode=c.mode_label,
+                          drift=c.freq - (c.freq0 if c.freq0 is not None else c.freq))
                      for c in self.channels.values()]
             if self.ranges is None:
                 ranges = None

@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flex Multimode Decoder 1.0 - Manual</title>
+<style>
+:root{--ink:#1b2430;--mut:#5b6877;--line:#d9e0e8;--acc:#1f6feb}
+*{box-sizing:border-box}
+body{font:15px/1.55 "Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);margin:0;background:#f4f6f9}
+.page{max-width:900px;margin:0 auto;background:#fff;padding:0 44px 40px}
+header.cover{margin:0 -44px 28px;padding:38px 44px 30px;background:linear-gradient(135deg,#0d1b2a,#1b3a5c 60%,#1f6feb);color:#fff}
+header.cover h1{margin:0 0 6px;font-size:32px;letter-spacing:.3px}
+header.cover p{margin:0;opacity:.9;font-size:16px}
+header.cover .ver{display:inline-block;margin-top:14px;padding:3px 12px;border-radius:99px;background:rgba(255,255,255,.18);font-weight:600}
+h2{margin:34px 0 10px;padding:8px 14px;border-left:6px solid var(--acc);background:#eef4ff;font-size:21px;border-radius:0 6px 6px 0}
+h3{margin:22px 0 6px;font-size:17px;color:#0d3b8c}
+p{margin:8px 0}
+ul,ol{margin:8px 0 8px 22px;padding:0}li{margin:3px 0}
+code,kbd{font:13px Consolas,"DejaVu Sans Mono",monospace;background:#eef1f5;border:1px solid var(--line);border-radius:4px;padding:0 5px}
+kbd{background:#fff;border-bottom-width:2px}
+.toc{background:#f7f9fc;border:1px solid var(--line);border-radius:8px;padding:12px 20px;columns:2}
+.toc a{color:var(--acc);text-decoration:none;display:block;padding:2px 0}
+.box{margin:14px 0;padding:10px 16px 10px 16px;border-radius:8px;border:1px solid;border-left-width:7px;page-break-inside:avoid}
+.box b.t{display:block;font-size:12.5px;letter-spacing:.8px;text-transform:uppercase;margin-bottom:2px}
+.box p:last-child{margin-bottom:2px}
+.note{background:#eaf3ff;border-color:#9cc4f5;border-left-color:#1f6feb}.note b.t{color:#1257c4}
+.tip{background:#e9f8ee;border-color:#a6dcb7;border-left-color:#1f9d4d}.tip b.t{color:#16793b}
+.warn{background:#fff6e0;border-color:#f0cf85;border-left-color:#e69d00}.warn b.t{color:#a86b00}
+.limit{background:#fdecec;border-color:#f0b3b3;border-left-color:#d23b3b}.limit b.t{color:#b02525}
+.new{background:#f2ecff;border-color:#cbb8f2;border-left-color:#7a4fd6}.new b.t{color:#5b34ad}
+table{border-collapse:collapse;width:100%;margin:10px 0;font-size:14px}
+th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+th{background:#0d2a52;color:#fff}tr:nth-child(even) td{background:#f7f9fc}
+.btn{display:inline-block;padding:0 9px;border-radius:5px;background:#26354a;color:#fff;font-size:13px;font-weight:600}
+.btn.g{background:#1f9d4d}
+footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:var(--mut);font-size:13px}
+@media print{body{background:#fff}.page{padding:0 8px;max-width:none}header.cover{margin:0 -8px 20px}h2{page-break-after:avoid}}
+</style>
+</head>
+<body><div class="page">
+
+<header class="cover">
+<h1>Flex Multimode Decoder</h1>
+<p>Multimode skimmer for FlexRadio (SmartSDR API, DAX IQ): CW, RTTY, PSK, AMTOR/NAVTEX, PACTOR, WSPR and HF Packet</p>
+<span class="ver">Manual · version 1.0</span>
+</header>
+
+<div class="tip box"><b class="t">Free software · voluntary donation</b>
+<p>This software <b>is and will always remain free</b>. Donating is entirely <b>voluntary</b>: it is only a way to encourage further development. The <b>Buy me a coffee</b> button at the top right opens the author's PayPal page. Thank you and 73!</p></div>
+
+<div class="box note"><b class="t">How to read this manual</b>
+<p>Five kinds of boxes guide you: <b style="color:#1257c4">blue = note</b>, <b style="color:#16793b">green = tip</b>,
+<b style="color:#a86b00">yellow = warning</b>, <b style="color:#b02525">red = limitation or feature to be verified</b>, <b style="color:#5b34ad">purple = what's new</b>.</p></div>
+
+<div class="toc">
+<a href="#s1">1. Requirements and connection</a>
+<a href="#s2">2. The main window</a>
+<a href="#s3">3. Bands, presets and buttons</a>
+<a href="#s4">4. Decoding modes</a>
+<a href="#s5">5. Detection, filter, AFC and Autotune</a>
+<a href="#s6">6. Decoder windows</a>
+<a href="#s7">7. Spot DX table and customization</a>
+<a href="#s8">8. DAX IQ stream and SmartSDR</a>
+<a href="#s9">9. What is not available with a Flex</a>
+<a href="#s10">10. WSPR</a>
+<a href="#s11">11. HF Packet, NAVTEX and other modes</a>
+<a href="#s12">12. Main settings</a>
+<a href="#s13">13. Frequently asked problems</a>
+<a href="#s14">14. Version history</a>
+</div>
+
+<h2 id="s1">1. Requirements and connection</h2>
+<ul>
+<li>A <b>FlexRadio 6000 or 8000 series</b> radio reachable on the network, with <b>SmartSDR</b> (v3 or later) or Maestro; the program connects through the <b>SmartSDR API</b> (TCP port <code>4992</code>).</li>
+<li>Press <span class="btn">Cerca</span> (Search) to find radios on the LAN (UDP discovery) or type the IP in the <b>Radio</b> field, then press <span class="btn">Connetti</span> (Connect).</li>
+<li>The program creates the <b>DAX IQ</b> stream on the panadapter by itself (channel 1, 192 kHz): you do <b>not</b> need the DAX application or a virtual audio cable.</li>
+<li>At least <b>one slice must be open</b> in SmartSDR: the decoder follows the active slice.</li>
+</ul>
+<div class="warn box"><b class="t">Warning · Windows firewall</b>
+<p>The IQ stream arrives from the radio as <b>incoming UDP</b>. The installer offers the task “Allow the app through Windows Firewall” (private and domain profiles): keep it enabled. If the Log says “NESSUN dato IQ ricevuto” (no IQ data), check the firewall.</p></div>
+<p>After connecting, the <b>Log</b> shows the radio version, the panadapter in use and the active <code>dax_iq</code> stream.</p>
+<div class="note box"><b class="t">Note · settings folder and spots</b>
+<p>Settings are stored in <code>%APPDATA%\FlexMultimodeDecoder\config.json</code>. Decoded spots are sent to the <b>SmartSDR panadapter</b> (<code>spot add</code> command, source FlexMultimodeDecoder; can be switched off in Settings) and are also available on the telnet cluster (port 7300) and in the ADIF/CSV export.</p></div>
+<h2 id="s2">2. The main window</h2>
+<div class="new box"><b class="t">Online help</b>
+<p>The <b>Help</b> button opens a Windows-style help: a <b>Contents</b> tree, an analytic <b>Index</b> and <b>Search</b> on the left, topics with coloured boxes on the right, Back/Forward buttons and "Open the PDF manual". The language (Italian / English) can be switched in the help window.</p></div>
+<table>
+<tr><th>Area</th><th>What it shows</th></tr>
+<tr><td><b>Panadapter</b></td><td>Spectrum of the decoded band. Each channel is marked by a <b>hollow triangle</b> above the peak with the level in dBm. The triangle is <b style="color:#1f9d4d">green</b> when the signal was decoded well (callsign recognized or valid text), white otherwise. A <b>thin, faint line</b> marks the SmartSDR cursor (VFO) with the exact frequency.</td></tr>
+<tr><td><b>Waterfall</b></td><td>Spectrum history. Double click = tune the active slice (inside the band plan only).</td></tr>
+<tr><td><b>Spot DX</b></td><td>Every decoded callsign: time, age, callsign, kHz, mode, band, country with flag, <b>bearing in degrees (Dir °)</b>, status (new DXCC / new band / already worked), dB, Q%, mode, WPM or baud.</td></tr>
+<tr><td><b>Active channels</b></td><td>All signals being decoded right now with the received text.</td></tr>
+<tr><td><b>RBN spots</b></td><td>Reverse Beacon Network spots, shown in <b style="color:#1f9d4d">green</b> on the panadapter with callsign and line.</td></tr>
+<tr><td><b>PACKET HF</b></td><td>Messages from the wideband decoders and Packet.</td></tr>
+<tr><td><b>WSPR</b></td><td>WSPR decodes (chapter 10).</td></tr>
+<tr><td><b>Log</b></td><td>Service and diagnostic messages.</td></tr>
+</table>
+<div class="tip box"><b class="t">Tip · zoom</b>
+<p>Mouse wheel = zoom around the cursor; dragging with the left button moves the zoomed view. The <kbd>+</kbd> <kbd>−</kbd> <kbd>1:1</kbd> buttons zoom at the centre or return to the full view.</p></div>
+<div class="note box"><b class="t">Note · level in dBm</b>
+<p>The level shown is the panadapter dBFS plus the <b>Level correction (dB)</b> (Settings → General). With correction 0 you see dBFS; set it to obtain calibrated dBm.</p></div>
+
+<h2 id="s3">3. Bands, presets and buttons</h2>
+<p>The 160–10 m amateur bands are chosen from the <b>Banda</b> drop-down list. Next to it is the <span class="btn">GEN HF</span> button (0–30 MHz, no bandplan): it is <b>green</b> when active, a second click deselects it.</p>
+<table>
+<tr><th>Selection</th><th>Pan and slice</th><th>Slice mode</th><th>Decoders enabled</th></tr>
+<tr><td>Bands 160–10 m</td><td>the panadapter is centred on the band and the active slice goes to the last used frequency</td><td>CW</td><td>CW, RTTY, PACTOR, AMTOR, PSK31, PSK63, HF Packet (automatic recognition)</td></tr>
+<tr><td>GEN HF</td><td>the panadapter is centred on 7.100 MHz</td><td>USB</td><td>as above, without bandplan limits</td></tr>
+<tr><td>WSPR menu</td><td>pan and slice on the band's WSPR dial</td><td>USB</td><td>WSPR only</td></tr>
+<tr><td>Marittimo menu</td><td>pan and slice on the NAVTEX frequency</td><td>USB</td><td>AMTOR/SITOR only (NAVTEX)</td></tr>
+</table>
+<div class="note box"><b class="t">Note</b>
+<p>After a preset the slice mode is never touched again: you can move the frequency freely. The option <b>Cambiando banda sposta anche lo slice attivo</b> (Settings → General) can be switched off: then only the panadapter moves. The <b>Modi</b> menu lets you change the active decoders by hand.</p></div>
+<div class="tip box"><b class="t">Tip · bandplan</b>
+<p>The <b>Decodifica</b> menu chooses where to decode: <i>Bandplan</i> (CW/digital zones only), <i>Segment</i> or <i>Slice</i> (only ± N kHz around the open slices: great against QRM). Limits are edited in Settings → Bandplan and decoding.</p></div>
+<div class="note box"><b class="t">Note · frequency changes</b>
+<p>If you move the panadapter from SmartSDR the program follows the new centre (checked every 2 seconds); stale data is discarded so the receiver settles.</p></div>
+<h2 id="s4">4. Decoding modes</h2>
+<table>
+<tr><th>Mode</th><th>Where</th><th>Notes</th></tr>
+<tr><td>CW</td><td>HF</td><td>Several channels at once; automatic speed.</td></tr>
+<tr><td>RTTY, AMTOR/SITOR, PACTOR</td><td>HF</td><td>Automatic or fixed baud (Modes menu). "RTTY reverse" option.</td></tr>
+<tr><td>PSK31, PSK63</td><td>HF</td><td>Automatic mode recognition available.</td></tr>
+<tr><td>HF Packet</td><td>HF, USB on the slice</td><td>300 baud AFSK 1600/1800 Hz, e.g. 14.103 MHz (chapter 11).</td></tr>
+<tr><td>WSPR</td><td>WSPR menu</td><td>Exact dial per band, decoded every 2 minutes (chapter 10).</td></tr>
+<tr><td>NAVTEX (SITOR-B)</td><td>Maritime menu</td><td>518, 490, 4209.5 kHz and others (chapter 11).</td></tr>
+</table>
+<div class="tip box"><b class="t">Tip</b>
+<p>The <b>automatic mode recognition</b> is on by default (criteria unchanged) and stays on when you choose an HF band. Choosing a band switches off the irrelevant modes by itself (only the HF modes remain). The Modes menu can still be edited by hand.</p></div>
+
+<h2 id="s5">5. Detection, filter, AFC and Autotune</h2>
+<h3>Reliable detection</h3>
+<ul>
+<li>A peak becomes a channel only if it stays present for at least <b>0.6 seconds</b>: lightning and static crashes do not create streaks or channels.</li>
+<li>Wideband impulsive noise is excluded from detection and decoding.</li>
+<li><b>Fixed carriers</b> (never keyed for more than 3 seconds) and <b>wideband noise</b> are not decoded.</li>
+</ul>
+<h3>CW decoding filter</h3>
+<p>In the toolbar the <b>Filter</b> menu sets the width of the CW decoding filter: <b>50, 150, 250, 350, 500 Hz</b> (150 Hz by default).</p>
+<div class="tip box"><b class="t">Tip · how to choose</b>
+<p><b>Narrow</b> = less noise and interference, but needs a stable signal. <b>Wide</b> = better tolerance of drifting transmitters.</p></div>
+<h3>AFC</h3>
+<p>The <b>AFC</b> checkbox makes channels follow the frequency drift of signals. It is fast: a 90 Hz jump is recaptured in about half a second.</p>
+<h3>Autotune</h3>
+<p>With <b>Autotune</b> enabled, a <b>double click</b> on the panadapter puts the slice on the exact frequency of the nearest CW or RTTY signal (within 300 Hz). If nothing is detected it tunes where you clicked.</p>
+<div class="tip box"><b class="t">Tip</b>
+<p>For stations with similar calls on the same frequency the program checks the <b>master</b> (MASTER.DTA): the callsign present in the master wins, even if the other was repeated more times.</p></div>
+
+<h2 id="s6">6. Decoder windows</h2>
+<div class="new box"><b class="t">New · callsigns on the panadapter</b>
+<p>The decoded callsign appears above the triangle, with these colours:</p>
+<table>
+<tr><th>Situation</th><th>Colour</th></tr>
+<tr><td>In an amateur band, <b>present in the master</b>, decoded at least <b>2 times</b></td><td style="color:#1f9d4d"><b>green</b></td></tr>
+<tr><td>In an amateur band, <b>not in the master</b>, decoded at least <b>3 times</b></td><td style="color:#1f9d4d"><b>green</b></td></tr>
+<tr><td>In an amateur band, <b>not in the master</b>, decoded at least <b>2 times</b></td><td><b>white</b></td></tr>
+<tr><td><b>Outside</b> the amateur bands, decoded at least <b>3 times</b></td><td style="color:#1f9d4d"><b>green</b></td></tr>
+<tr><td>Fewer decodes than indicated</td><td>no callsign</td></tr>
+</table></div>
+<div class="note box"><b class="t">Note · ADIF log</b>
+<p>The <b>Import ADIF log…</b> button (in Settings and above the Spot DX table) loads your log: stations already worked are flagged in the Status column. ADIF and CSV export remain available.</p></div>
+<p>A <b>right click</b> on the panadapter, the waterfall, a spot or a channel opens a window with the real-time CW text. The <b style="color:#d23b3b">caller's</b> callsign (after "DE") is in red, the <b style="color:#1f9d4d">called station's</b> in green.</p>
+<div class="new box"><b class="t">New · window without a signal</b>
+<p>The window opens <b>even where no signal has been decoded yet</b>: the channel stays active while the window is open, and if a CW signal arrives it is decoded there.</p></div>
+<div class="new box"><b class="t">New · customizable look</b>
+<p>The <b>Look</b> button opens a dialog to choose <b>font</b>, <b>size</b>, <b>text colour</b> and <b>background colour</b>. The choice applies to all windows and is saved; <i>Defaults</i> restores the initial values.</p></div>
+<p>Other buttons: <span class="btn">Tune</span>, <span class="btn">Clear</span>, "On top". Windows can be moved and resized freely.</p>
+
+<h2 id="s7">7. Spot DX table and customization</h2>
+<div class="new box"><b class="t">New</b>
+<ul>
+<li>Labels are <b>aligned to the columns</b>: "Country" sits above the country names.</li>
+<li>The <b>flag</b> appears before the country name.</li>
+<li>Status, dB, Q%, Mode and WPM/Bd are centred.</li>
+<li><b>Width</b>: drag the edge of a header.</li>
+<li><b>Position</b>: drag the header onto another column.</li>
+<li><b>Label alignment</b>: right click the header → left, centre, right; "Reset columns" restores everything.</li>
+</ul></div>
+<div class="note box"><b class="t">Note · flags on Windows</b>
+<p>Windows does not draw flag emoji: the two country letters may appear instead. This is normal.</p></div>
+<p>Click a header = sort; double click a spot = tune; right click = menu (tune, decoder window, copy callsign). The <b>Only CQ/TEST/QRZ</b> checkbox shows only those calling.</p>
+
+<h2 id="s8">8. DAX IQ stream and SmartSDR</h2>
+<p>The program receives a <b>DAX IQ</b> stream in VITA-49 format over UDP, centred on the panadapter. The maximum bandwidth is <b>192 kHz</b>: choose the rate in <b>Settings → General</b> (24, 48, 96 or 192 kHz; <code>192000</code> recommended).</p>
+<table>
+<tr><th>Setting</th><th>Meaning</th></tr>
+<tr><td>DAX IQ rate</td><td>24 / 48 / 96 / 192 kHz. Higher = more bandwidth decoded at once.</td></tr>
+<tr><td>DAX IQ channel</td><td>1–4 (default 1).</td></tr>
+<tr><td>IQ byte order</td><td><code>auto</code> detects big/little endian by itself (some radios send swapped floats).</td></tr>
+</table>
+<div class="tip box"><b class="t">Tip · up to 192 kHz at a time</b>
+<p>With 192 kHz all signals inside the panadapter are decoded simultaneously: pick the band from the menu and the decoder works on the whole window, inside the bandplan.</p></div>
+<div class="warn box"><b class="t">Warning · resources</b>
+<p>If the PC cannot keep up, the Log shows “Elaborazione in ritardo…”. Lower the IQ rate or the active modes (automatic RTTY/AMTOR/PACTOR/PSK recognition needs more CPU).</p></div>
+<h2 id="s9">9. What is not available with a Flex</h2>
+<p>A Flex radio receives <b>HF and 6 m</b> and DAX IQ is limited to 192 kHz. Therefore, <b>unlike SDRConnect MM Decoder</b>, the VHF and wideband decoders are <b>not included</b>:</p>
+<table>
+<tr><th>Mode</th><th>Status</th></tr>
+<tr><td>ACARS, VDL2 (aeronautical VHF)</td><td>Not available: a Flex does not receive 118–137 MHz.</td></tr>
+<tr><td>RDS / FM</td><td>Not available: 10 MS/s wide bandwidth and frequencies beyond the radio's range.</td></tr>
+<tr><td>1200 baud Packet (144.800 MHz), V/U/SHF</td><td>Not available. <b>300 baud HF Packet</b> is included instead.</td></tr>
+<tr><td>GMDSS / DSC, Olivia, Contestia, DominoEX, Thor</td><td>Not implemented yet.</td></tr>
+<tr><td>VARA HF</td><td>Cannot be decoded: undocumented proprietary mode.</td></tr>
+<tr><td>Winlink</td><td>Visible only when carried over AX.25 packet; PACTOR and VARA cannot be decoded.</td></tr>
+<tr><td>DV, DMR, C4FM, D-STAR</td><td>Not feasible in a text decoder (AMBE vocoder).</td></tr>
+</table>
+<div class="note box"><b class="t">Note</b>
+<p>If you need ACARS, VDL2, RDS and VHF Packet, use <b>SDRConnect MM Decoder</b> (github.com/IU4JNR/MMSKM) with an SDRplay receiver.</p></div>
+<h2 id="s10">10. WSPR</h2>
+<div class="new box"><b class="t">WSPR decoding</b>
+<p>The <b>WSPR</b> menu (second row of the toolbar) lists the WSPR bands with the <b>exact dial frequency</b>: 2200 m 0.1360, 630 m 0.4742, 160 m 1.8366, 80 m 3.5686, 60 m 5.2872, 40 m 7.0386, 30 m 10.1387, 20 m 14.0956, 17 m 18.1046, 15 m 21.0946, 12 m 24.9246, 10 m 28.1246, 6 m 50.2930.</p></div>
+<ul>
+<li>Choosing a band moves the receiver to the dial in <b>USB</b> with 192 kHz IQ bandwidth and enables <b>only</b> the WSPR decoder; signals sit 1400–1600 Hz above the dial.</li>
+<li>Decodes appear in the <b>WSPR</b> tab (next to PACKET HF): UTC, dB, DT, frequency, callsign, locator, power and Country.</li>
+<li>Decoding happens <b>once every two minutes</b>, shortly before the end of the cycle: after choosing the band wait for the next even minute and a full cycle.</li>
+<li>To go back to the other modes choose a band from the Band menu: WSPR decoding switches off.</li>
+</ul>
+<div class="warn box"><b class="t">Warning · PC clock</b>
+<p>WSPR requires the PC clock to be synchronized (±1–2 seconds): enable Windows time synchronization. The DT value shows the measured offset.</p></div>
+<div class="limit box"><b class="t">To be verified with real signals</b>
+<p>The decoder (convolutional code, interleaving, sequential decoding) was tested with synthetic signals down to about −27 dB in 2500 Hz and produces no false positives on noise alone, but it has <b>not yet been compared with real transmissions</b>. Type 1 messages (callsign, 4-character locator, power) are decoded; messages with compound callsigns or 6-character locators are not shown. WSPR has no CRC: a plausibility check discards inconsistent results.</p></div>
+
+<h2 id="s11">11. HF Packet, NAVTEX and other modes</h2>
+<h3>HF Packet 300 baud</h3>
+<p>AX.25 in AFSK 1600/1800 Hz (200 Hz shift) in <b>USB on the slice</b>, for example 14.103 MHz. It is in the Modes menu and is enabled with the HF bands; output appears in the PACKET HF tab with type <b>PktHF</b> (source&gt;destination and text). Only a frame with a valid CRC-16 and valid addresses is decoded.</p>
+<h3>SITOR-B and NAVTEX</h3>
+<p>SITOR-B is the AMTOR FEC already decoded by the AMTOR / SITOR mode. The <b>Maritime</b> menu moves the receiver to 518, 490, 4209.5, 8416.5, 12579 or 16806.5 kHz (GEN HF, USB) with only the AMTOR/SITOR decoder. A SITOR-B signal on a NAVTEX frequency is labelled <b>NAVTEX</b>; messages begin with <b>ZCZC</b> and end with <b>NNNN</b>.</p>
+<div class="limit box"><b class="t">To be verified</b>
+<p>HF Packet and NAVTEX have been tested <b>only with synthetic signals</b> (HF Packet decodes reliably from about 18 dB signal-to-noise ratio in the 300 Hz of the tones).</p></div>
+<div class="warn box"><b class="t">Not available in this version</b>
+<table>
+<tr><th>Mode</th><th>Status</th></tr>
+<tr><td>GMDSS / DSC</td><td>Not yet implemented: it requires detailed verification of the ITU-R M.493 format with real recordings.</td></tr>
+<tr><td>Olivia, Contestia, DominoEX, Thor</td><td>Not yet implemented: each needs a dedicated decoder and must be verified with reference signals.</td></tr>
+<tr><td>VARA HF</td><td>Cannot be decoded: proprietary, undocumented mode.</td></tr>
+<tr><td>Winlink</td><td>Visible only when carried over AX.25 packet (HF/VHF Packet); the PACTOR and VARA transports cannot be decoded.</td></tr>
+<tr><td>DV, DMR, C4FM, D-STAR</td><td>Not implemented: they need AMBE vocoders and complex error correction; they do not fit a text decoder.</td></tr>
+</table></div>
+
+<h2 id="s12">12. Main settings</h2>
+<table>
+<tr><th>Setting</th><th>Meaning</th></tr>
+<tr><td>Callsign (spotter)</td><td>Your call, used by the telnet cluster and spots.</td></tr>
+<tr><td>Detection threshold (dB)</td><td>How far a peak must rise above the noise.</td></tr>
+<tr><td>Your locator (Maidenhead)</td><td>Used for the bearing (Dir ° column) in Spot DX, e.g. JN55. The bearing is the great-circle direction to the centre of the callsign's country (from cty.dat, otherwise an approximate table).</td></tr>
+<tr><td>Level correction (dB)</td><td>Converts dBFS to dBm.</td></tr>
+<tr><td>DAX IQ rate / channel</td><td>See chapter 8.</td></tr>
+<tr><td>Changing band also moves the active slice</td><td>The band menu also moves the slice (CW; GEN HF in USB).</td></tr>
+<tr><td>Send spots to the radio panadapter</td><td>Enables/disables <code>spot add</code> to SmartSDR.</td></tr>
+<tr><td>Minimum quality, minimum SNR, confirmations</td><td>Filter doubtful callsigns before they become spots.</td></tr>
+<tr><td>RTTY baud</td><td>Automatic or fixed.</td></tr>
+</table>
+<h2 id="s13">13. Frequently asked problems</h2>
+<div class="warn box"><b class="t">“NESSUN dato IQ ricevuto”</b><p>Check the Windows firewall (incoming UDP for FlexMultimodeDecoder.exe), that PC and radio are on the same network and that SmartSDR has at least one panadapter. The Log shows the IP and UDP port in use.</p></div>
+<div class="warn box"><b class="t">The radio is not found with “Cerca”</b><p>Type the IP by hand in the Radio field. With a remote radio or VPN, UDP discovery does not pass: you need an IP reachable on TCP port 4992.</p></div>
+<div class="warn box"><b class="t">“Elaborazione in ritardo… scartati X campioni”</b><p>The PC cannot keep up: lower the DAX IQ rate or disable some modes.</p></div>
+<div class="tip box"><b class="t">Strong signals but no decoding</b><p>Try another filter in the toolbar (wider if the signal drifts), check that the mode is enabled in the Modi menu and that the signal is inside the bandplan. The triangle colour tells whether the channel exists (white) or is decoded (green). Copy the Log if the problem persists.</p></div>
+<div class="tip box"><b class="t">No callsigns outside the bandplan</b><p>Decoding happens only inside the bandplan zones: choose GEN HF or change the Decodifica menu.</p></div>
+<div class="note box"><b class="t">Note · updating</b><p>After each new version reinstall the exe: an old build lacks the latest fixes.</p></div>
+<h2 id="s14">14. Version history</h2>
+<table>
+<tr><th>Version</th><th>What's new</th></tr>
+<tr><td><b>1.0</b></td><td>First release of Flex Multimode Decoder: the same features as SDRConnect MM Decoder 1.9.2 that apply to a Flex (HF and 6 m) over SmartSDR API / DAX IQ: CW, RTTY, PSK31/63, AMTOR/SITOR and NAVTEX, PACTOR, WSPR, 300 baud HF Packet; automatic mode recognition; spots on the radio panadapter; Spot DX with flag, Mode and bearing (Dir °); customizable decoder windows; Italian and English online help; PDF manual.</td></tr>
+</table>
+<div class="note box"><b class="t">Numbering</b><p>X.Y = major release, X.Y.n = small changes.</p></div>
+<div class="tip box"><b class="t">Free software · voluntary donation</b><p>This software is and will remain <b>free</b>. If you find it useful, the <b>Buy me a coffee</b> button at the top right opens the author's PayPal page: the donation is <b>voluntary</b> and only meant to encourage development. Thank you and 73!</p></div>
+<footer>Flex Multimode Decoder · IU4JNR project · github.com/IU4JNR/Flexradio-Multimode-decoder</footer>
+</div></body></html>

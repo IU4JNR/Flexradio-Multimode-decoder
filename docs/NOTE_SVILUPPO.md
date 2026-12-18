@@ -1,0 +1,22 @@
+# Note di sviluppo - Flex Multimode Decoder
+
+Derivato da SDRConnect MM Decoder 1.9.2 (IU4JNR/MMSKM): stessi motori (`dsp.py`, `wide.py`, `wspr.py`, `packet.py`, `helpwin.py`, ...) ma
+con il controller Flex (`flexcw/app.py`, `flexapi.py`, `vita.py`) al posto del client WebSocket SDRconnect.
+
+## Architettura
+- `flexapi.FlexRadio`: canale comandi TCP 4992 (`sub pan/slice all`, `stream create type=dax_iq`, `display pan set`, `slice tune/set`, `spot add`).
+- `flexapi.IQReceiver` + `vita.py`: pacchetti VITA-49 UDP -> IQ complesso (big/little endian automatico).
+- `app.Controller`: `SkimmerEngine` (CW/RTTY/PSK/AMTOR/PACTOR) e `WideEngine` (WSPR, Packet HF) alimentati dallo stesso flusso IQ.
+- Preset: `go_band` (pan + slice, CW; GEN HF -> USB), `preset_wspr`, `preset_navtex` (pan e slice sulla frequenza, USB).
+- Nessun decoder VHF: la Flex riceve solo HF + 6 m e il DAX IQ e' limitato a 192 kHz.
+
+## Test (da lanciare da una cartella diversa, `PYTHONPATH=<repo>`)
+`test_dsp`, `test_digital`, `test_api` (radio SmartSDR simulata), `test_features`, `test_rbn`, `test_bands_wide`, `test_wide`, `test_afc`,
+`test_qrn`, `test_master_similar`, `test_spur`, `test_wspr`, `test_hfpacket`, `test_navtex`; GUI: `xvfb-run python tests/gui_smoke_flex.py`.
+Tutto e' sintetico: serve la verifica su una radio reale.
+
+## Guida e manuali
+HTML in `docs/` -> `python tools/make_help.py` rigenera `flexcw/helpdata.py` e `helpdata_en.py`; i PDF si generano con Chrome headless.
+
+## Versioni
+X.Y = release maggiore, X.Y.n = piccole modifiche. 1.0 = prima versione.

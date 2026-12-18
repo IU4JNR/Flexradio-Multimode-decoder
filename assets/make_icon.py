@@ -1,4 +1,4 @@
-"""Genera l'icona di Flex CW Skimmer (waterfall + scritta CWSK): assets/icon.ico, icon.png, flexcw/icon_data.py."""
+"""Genera l'icona di Flex Multimode Decoder (panadapter + waterfall + scritta FR MM dec): assets/icon.ico, icon.png, flexcw/icon_data.py."""
 import base64
 import io
 import os
@@ -41,24 +41,35 @@ def draw():
             img[on, xs + dx] = np.maximum(img[on, xs + dx], amp * g)
     img = np.clip(img, 0, 1)
     rgb = lut()[(img * 255).astype(np.uint8)]
-    base = Image.fromarray(rgb, "RGB")
-    # dissolvenza scura in basso per la scritta
-    shade = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(shade)
-    for i in range(int(h * 0.42)):
-        a = int(235 * (i / (h * 0.42)) ** 1.6)
-        sd.line([(0, h - 1 - int(h * 0.42) + i), (w, h - 1 - int(h * 0.42) + i)], fill=(2, 6, 18, a))
-    base = Image.alpha_composite(base.convert("RGBA"), shade)
+    base = Image.fromarray(rgb, "RGB").convert("RGBA")
+    # fascia superiore: panadapter (sfondo blu SmartSDR-like con curva dello spettro)
+    top_h = int(h * 0.40)
+    pan = Image.new("RGBA", (w, top_h), (6, 24, 64, 255))
+    pd = ImageDraw.Draw(pan)
+    for gy in range(1, 4):
+        pd.line([(0, gy * top_h // 4), (w, gy * top_h // 4)], fill=(30, 70, 130, 255), width=3)
+    xs_ = np.arange(w)
+    spec = 0.12 + 0.05 * rng.random(w)
+    for x0, a_, wd in [(0.16, .85, 14), (0.34, .55, 12), (0.52, 1.0, 16), (0.70, .70, 12), (0.86, .45, 12)]:
+        spec += a_ * np.exp(-((xs_ - x0 * w) / wd) ** 2)
+    spec = np.clip(spec, 0, 1)
+    pts = [(int(x), int(top_h - 10 - spec[x] * (top_h - 40))) for x in range(0, w, 3)]
+    pd.polygon(pts + [(w, top_h), (0, top_h)], fill=(0, 120, 200, 140))
+    pd.line(pts, fill=(80, 220, 255, 255), width=7)
+    base.paste(pan, (0, 0))
+    # fascia centrale scura con la scritta
+    band = Image.new("RGBA", (w, int(h * 0.36)), (2, 8, 24, 215))
+    base.alpha_composite(band, (0, int(h * 0.40)))
     d = ImageDraw.Draw(base)
-    font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 270)
-    text = "CWSK"
-    bb = d.textbbox((0, 0), text, font=font)
-    tx, ty = (w - (bb[2] - bb[0])) // 2 - bb[0], int(h * 0.60)
-    for off, col in ((10, (0, 0, 0, 200)),):
-        d.text((tx + off, ty + off), text, font=font, fill=col)
-    d.text((tx, ty), text, font=font, fill=(255, 255, 255, 255))
-    # riga di luce sottile sopra la scritta
-    d.rectangle([int(w * 0.08), int(h * 0.585), int(w * 0.92), int(h * 0.595)], fill=(0, 190, 220, 255))
+    bold = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+    f1 = ImageFont.truetype(bold, 235)
+    f2 = ImageFont.truetype(bold, 200)
+    for text, font, y, col in (("FR MM", f1, 0.405, (255, 255, 255, 255)), ("dec", f2, 0.58, (80, 220, 255, 255))):
+        bb = d.textbbox((0, 0), text, font=font)
+        tx, ty = (w - (bb[2] - bb[0])) // 2 - bb[0], int(h * y) - bb[1]
+        d.text((tx + 8, ty + 8), text, font=font, fill=(0, 0, 0, 200))
+        d.text((tx, ty), text, font=font, fill=col)
+    d.rectangle([0, int(h * 0.396), w, int(h * 0.404)], fill=(0, 190, 220, 255))
     # angoli arrotondati
     mask = Image.new("L", (w, h), 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=int(w * 0.18), fill=255)

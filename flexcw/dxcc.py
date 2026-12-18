@@ -293,6 +293,7 @@ class Dxcc:
     def __init__(self):
         self.prefix = {}
         self.exact = {}
+        self.coords = {}             # entita' -> (lat N, lon E) da cty.dat (altrimenti tabella geo.COORDS)
         self.full = False            # True se caricato cty.dat
         self.source = "tabella integrata"
         self.count = 0
@@ -311,7 +312,7 @@ class Dxcc:
         self.lookup.cache_clear()
 
     def load_cty_text(self, text):
-        prefix, exact, names = {}, {}, set()
+        prefix, exact, names, coords = {}, {}, set(), {}
         cur, acc = None, []
         for raw in text.splitlines():
             if not raw.strip():
@@ -322,6 +323,10 @@ class Dxcc:
                     continue
                 valid = not parts[7].startswith("*")
                 cur = Entity(parts[0], parts[3], valid)
+                try:
+                    coords[parts[0]] = (float(parts[4]), -float(parts[5]))     # cty.dat: longitudine positiva a ovest
+                except ValueError:
+                    pass
                 names.add(parts[0])
                 acc = []
                 continue
@@ -340,10 +345,15 @@ class Dxcc:
                 acc = []
         if len(names) < 100 or not prefix:
             raise ValueError("cty.dat non valido")
-        self.prefix, self.exact = prefix, exact
+        self.prefix, self.exact, self.coords = prefix, exact, coords
         self.full, self.source, self.count = True, "cty.dat", len(names)
         self.lookup.cache_clear()
         return len(names)
+
+    def latlon(self, entity):
+        """(lat, lon) del centro dell'entita' (cty.dat se caricato, altrimenti tabella approssimata) o None."""
+        from .geo import COORDS
+        return self.coords.get(entity) or COORDS.get(entity)
 
     def load_cty_file(self, path):
         with open(path, "r", encoding="latin-1") as f:
@@ -373,7 +383,7 @@ class Dxcc:
         dest = dest or os.path.join(config_dir(), "cty.dat")
         for u in urls:
             try:
-                req = urllib.request.Request(u, headers={"User-Agent": "FlexCWSkimmer"})
+                req = urllib.request.Request(u, headers={"User-Agent": "FlexMultimodeDecoder"})
                 with urllib.request.urlopen(req, timeout=timeout) as r:
                     data = r.read()
                 if len(data) < 50000:

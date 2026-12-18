@@ -6,7 +6,7 @@ from .bands import default_plan, default_dig_plan, clean_plan, MODES
 
 def config_dir():
     base = os.environ.get("APPDATA") or os.path.expanduser("~")
-    d = os.path.join(base, "FlexCWSkimmer")
+    d = os.path.join(base, "FlexMultimodeDecoder")
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -15,6 +15,7 @@ def config_dir():
 class Config:
     radio_ip: str = ""
     my_call: str = "N0CALL"
+    my_grid: str = "JN55"                    # il tuo locatore Maidenhead (per la direzione in Spot DX)
     rate: int = 192000          # sample rate DAX IQ (24000/48000/96000/192000)
     iq_channel: int = 1
     iq_endian: str = "auto"     # auto / be / le: ordine dei byte dei float IQ
@@ -23,10 +24,20 @@ class Config:
     invert_iq: bool = False
     band_moves_slice: bool = True   # cambiando banda dal programma sposta anche lo slice attivo
     split_words: bool = True    # separa le parole incollate (CQDX -> CQ DX) con i vocabolari EN/IT/radioamatori
+    cw_bw: float = 150.0        # larghezza del filtro di decodifica CW (Hz): 50, 150, 250, 350
+    dec_font: str = "Consolas"  # finestre di decodifica: carattere, dimensione, colore del testo e dello sfondo
+    dec_size: int = 13
+    dec_fg: str = "#ffffff"
+    dec_bg: str = "#000000"
+    spot_cols: str = ""         # colonne della tabella Spot DX: ordine, larghezze e allineamento (JSON)
+    donate_url: str = "https://paypal.me/vitoMassimilano"   # pulsante "Buy me a coffee"
+    autotune: bool = False      # il doppio clic si aggancia al segnale CW/RTTY piu' vicino
     afc: bool = True            # il canale segue la deriva in frequenza del segnale
     detect_db: float = 8.0      # soglia di rilevamento segnale (dB sul rumore)
     max_channels: int = 120
     channel_timeout: float = 8.0
+    confirm_s: float = 0.6      # un picco deve restare presente tanto a lungo prima di diventare un canale decodificato
+    dbm_offset: float = 0.0     # correzione (dB) dal livello in dBFS del panadapter a dBm
     spot_to_radio: bool = True
     spot_lifetime: int = 600
     spot_max_age: int = 30      # durata massima di uno spot in elenco e sulla radio (minuti, 0 = illimitata)
@@ -34,18 +45,29 @@ class Config:
 
     # --- bandplan e finestra di decodifica (kHz) ---
     bandplan: dict = field(default_factory=default_plan)
+    wide_band: str = ""                      # "", "GEN HF" o "V/U/SHF": intervallo largo scelto
     decode_mode: str = "bandplan"            # bandplan / segment / slice
     segments: dict = field(default_factory=dict)   # banda -> [da, a] (modalita' segmento)
     slice_span: float = 3.0                  # kHz per lato intorno agli slice
 
     # --- modi di decodifica ---
     mode_cw: bool = True
-    mode_rtty: bool = False
-    mode_psk31: bool = False
-    mode_psk63: bool = False
-    mode_amtor: bool = False                 # AMTOR / SITOR (FEC e ARQ)
-    mode_pactor: bool = False                # PACTOR-I
-    mode_auto: bool = False                  # riconoscimento automatico del modo (prova tutto)
+    mode_rtty: bool = True
+    mode_psk31: bool = True
+    mode_psk63: bool = True
+    mode_amtor: bool = True                 # AMTOR / SITOR (FEC e ARQ)
+    mode_pactor: bool = True                # PACTOR-I
+    mode_acars: bool = False                # ACARS (VHF aeronautico, AM + MSK 2400)
+    mode_packet: bool = False               # Packet AX.25 / APRS 1200 baud (da 30 MHz in su)
+    mode_hfpacket: bool = True              # Packet HF 300 baud (AFSK 1600/1800 Hz in USB sul VFO)
+    ui_lang: str = ""                        # lingua dell'interfaccia (it / en); vuoto = quella scelta nell'installer
+    ui_lang_inst: str = ""                   # ultima lingua letta da lang.txt (per rilevare una nuova scelta nell'installer)
+    help_lang: str = "it"                    # lingua della guida in linea: it / en
+    mode_wspr: bool = False                 # WSPR (solo se scelto con il menu WSPR)
+    wspr_dial: float = 0.0                  # frequenza di dial WSPR (Hz) scelta nel menu
+    mode_vdl2: bool = False                 # VDL Mode 2 (D8PSK 31.5 kbit/s, 136.975 MHz)
+    mode_rds: bool = False                  # RDS sulla Wide FM (87.5-108 MHz)
+    mode_auto: bool = True                   # riconoscimento automatico del modo (di default attivo, dalla 1.9)
     rtty_baud: str = "auto"                  # auto / 45.45 / 50 / 75 / 100
     rtty_reverse: bool = False               # scambia mark e space
     bandplan_dig: dict = field(default_factory=default_dig_plan)   # limiti (kHz) per RTTY/PSK
@@ -114,6 +136,8 @@ class Config:
                     setattr(c, fl.name, type(cur)(d[fl.name]))
             except Exception:
                 pass
+        for k in ("acars", "vdl2", "rds", "packet"):     # decoder VHF/a banda larga: non disponibili con il DAX IQ (max 192 kHz)
+            setattr(c, "mode_" + k, False)
         c.sanitize()
         return c
 
@@ -130,8 +154,11 @@ class Config:
         if self.rtty_baud not in ("auto", "45.45", "50", "75", "100"):
             self.rtty_baud = "auto"
         if not (self.mode_cw or self.mode_rtty or self.mode_psk31 or self.mode_psk63 or self.mode_amtor
-                or self.mode_pactor or self.mode_auto):
+                or self.mode_pactor or self.mode_auto or self.mode_acars or self.mode_rds or self.mode_vdl2 or self.mode_packet or self.mode_wspr or self.mode_hfpacket):
             self.mode_cw = True
+        from .bands import EXTRA_PLAN
+        if self.wide_band != "GEN HF":                    # solo GEN HF (0-30 MHz): niente V/U/SHF con il DAX IQ
+            self.wide_band = ""
         if self.decode_mode not in MODES:
             self.decode_mode = "bandplan"
         seg = {}

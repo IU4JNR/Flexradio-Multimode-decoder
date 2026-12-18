@@ -1,5 +1,5 @@
 @echo off
-REM Compila Flex CW Skimmer e crea l'installer Windows.
+REM Compila Flex Multimode Decoder e crea l'installer Windows.
 REM Requisiti: Python 3.10+ (con tkinter, incluso nell'installer ufficiale) e Inno Setup 6.
 setlocal
 cd /d "%~dp0"
@@ -20,8 +20,8 @@ python tests\test_dsp.py || (echo Test falliti. & exit /b 1)
 echo.
 echo === PyInstaller ===
 if exist build rmdir /s /q build
-if exist dist\FlexCWSkimmer rmdir /s /q dist\FlexCWSkimmer
-pyinstaller --noconfirm --windowed --name FlexCWSkimmer --icon assets\icon.ico --collect-submodules flexcw FlexCWSkimmer.py || exit /b 1
+if exist dist\FlexMultimodeDecoder rmdir /s /q dist\FlexMultimodeDecoder
+pyinstaller --noconfirm --windowed --name FlexMultimodeDecoder --icon assets\icon.ico --collect-submodules flexcw FlexMultimodeDecoder.py || exit /b 1
 
 echo.
 echo === Inno Setup ===
@@ -30,11 +30,11 @@ if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" set ISCC=%ProgramFiles(x86)
 if exist "%ProgramFiles%\Inno Setup 6\ISCC.exe" set ISCC=%ProgramFiles%\Inno Setup 6\ISCC.exe
 if "%ISCC%"=="" (
     echo Inno Setup 6 non trovato. Installalo da https://jrsoftware.org/isdl.php e rilancia.
-    echo L'app portabile e' comunque in dist\FlexCWSkimmer\
+    echo L'app portabile e' comunque in dist\FlexMultimodeDecoder\
     exit /b 1
 )
-"%ISCC%" installer\FlexCWSkimmer.iss || exit /b 1
+"%ISCC%" installer\FlexMultimodeDecoder.iss || exit /b 1
 
 echo.
-echo Fatto: dist\FlexCWSkimmer-Setup-1.5.0.exe
+echo Fatto: dist\FlexMultimodeDecoder-Setup-1.0.exe
 endlocal

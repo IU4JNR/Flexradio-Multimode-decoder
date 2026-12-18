@@ -5,17 +5,20 @@ import re
 import threading
 import time
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox, filedialog, colorchooser
+import tkinter.font as tkfont
 
 import numpy as np
 
 from . import __version__, APP_NAME
 from .rbn import RbnClient, CONTINENTS, CONT_NAMES, parse_conts, passes as rbn_passes
 from .app import Controller
-from .bands import (BAND_ORDER, MODES, MODE_LABELS, default_plan, default_dig_plan, clean_plan, describe_ranges,
+from .bands import (band_of, BAND_ORDER, MODES, MODE_LABELS, default_plan, default_dig_plan, clean_plan, describe_ranges,
                     active_plan)
 from .config import Config
 from .dxcc import Dxcc
+from .flags import flag as flag_of
+import json
 from .flexapi import discover
 from .spots import CALL_RE
 from .lexicon import resegment_text, set_master
@@ -34,6 +37,12 @@ ACCENT = "#4cc2ff"
 GOOD = "#3fb950"
 WARN = "#e3b341"
 ORANGE = "#ff9f0a"
+# bande radioamatoriali HF (kHz): servono a distinguere i segnali "fuori banda" per i nominativi sul panadapter
+HAM_BANDS_KHZ = ((1810, 2000), (3500, 3800), (7000, 7200), (10100, 10150), (14000, 14350), (18068, 18168),
+                 (21000, 21450), (24890, 24990), (28000, 29700))
+BW_CHOICES = (50, 150, 250, 350, 500)    # larghezze del filtro di decodifica CW (Hz)
+VFO_COL = "#ffffff"       # testo della frequenza del VFO
+VFO_LINE = "#6a727e"      # linea sottile del VFO: bianco molto trasparente
 BAD = "#f85149"
 LINE = "#2d3745"
 
@@ -78,6 +87,8 @@ def apply_theme(root):
     st.configure("Band.TButton", padding=(7, 3), font=FONT)
     st.configure("BandOn.TButton", padding=(7, 3), font=FONT_B, background="#1f6feb", foreground="white")
     st.map("BandOn.TButton", background=[("active", "#388bfd")])
+    st.configure("BandGreen.TButton", padding=(7, 3), font=FONT_B, background="#2ea043", foreground="white")
+    st.map("BandGreen.TButton", background=[("active", "#3fb950")])
     st.configure("TCheckbutton", background=BG, foreground=FG, indicatorbackground=PANEL2,
                  indicatorforeground=FG, bordercolor=LINE)
     st.map("TCheckbutton", background=[("active", BG)], foreground=[("active", FG)],
@@ -133,6 +144,9 @@ class SpectrumView(ttk.Frame):
         super().__init__(master)
         self.on_tune, self.on_motion = on_tune, on_motion
         self.rbn_marks = []
+        self.call_label = None        # callback(canale) -> (nominativo, verde) o None
+        self.vfo_band = None          # (f_basso, f_alto) Hz: larghezza di banda del modo selezionato
+        self.vfo_hz = None            # frequenza esatta dello slice attivo
         # panadapter e waterfall stanno in un pannello con separatore trascinabile
         self.pw = tk.PanedWindow(self, orient="vertical", sashwidth=6, sashrelief="flat",
                                  bg="#2a3340", borderwidth=0)
@@ -338,6 +352,27 @@ class SpectrumView(ttk.Frame):
 
         if self.show_spec:
             self._draw_spec(snap, spec_cols, lo, hi, W, span)
+        self._draw_vfo_wf(lo, hi, W)
+
+    def _draw_vfo_wf(self, lo, hi, W):
+        """Cursore del VFO di SDRconnect sul waterfall, con la frequenza esatta."""
+        wf = self.wf
+        wf.delete("vfo")
+        vf = self.vfo_hz
+        if vf is None or not (lo <= vf <= hi) or hi <= lo:
+            return
+        x = (vf - lo) / (hi - lo) * W
+        right = x > W * 0.7
+        self._vfo_band(wf, lo, hi, W, 0, self.WF_H, "vfo")
+        wf.create_text(x + (-5 if right else 5), 3, text=f"{vf / 1000.0:.3f} kHz", fill=VFO_COL, font=FONT_B,
+                       anchor="ne" if right else "nw", tags="vfo")
+
+    def _vfo_band(self, cv, lo, hi, W, y0, y1, tag):
+        """Cursore del VFO: linea sottile da 1 px, bianca molto tenue (effetto trasparente su sfondo scuro)."""
+        vf = self.vfo_hz
+        x = (vf - lo) / (hi - lo) * W
+        kw = {"tags": tag} if tag else {}
+        cv.create_line(x, y0, x, y1, fill=VFO_LINE, width=1, **kw)
 
     def _x(self, f):
         lo, hi = self.win
@@ -375,39 +410,56 @@ class SpectrumView(ttk.Frame):
         pts[0::2] = np.arange(len(y)) + 0.5
         pts[1::2] = y
         cv.create_line(*pts.tolist(), fill=ACCENT, width=1)
-        # marcatori dei canali
+        # marcatori dei canali decodificati: triangolino bianco vuoto sopra il picco e livello in dBm
+        # (niente strisce sul panadapter)
         chans = sorted(snap["channels"], key=lambda c: c["freq"])
-        last_x = -999
+        last_x = last_cx = -999
+        off = float(getattr(self, "dbm_offset", 0.0))
         for i, c in enumerate(chans):
             if not (lo <= c["freq"] <= hi):
                 continue
             x = self._x(c["freq"])
-            col = GOOD if c["call"] else WARN
-            cv.create_line(x, top - 2, x, bot, fill=col)
-            if x - last_x >= 46:                     # evita testi sovrapposti tra canali vicini
+            xi = int(min(max(x, 0), len(y) - 1))
+            a0, a1 = max(0, xi - 3), min(len(y), xi + 4)
+            k = a0 + int(np.argmin(y[a0:a1]))                 # picco = y minimo (in alto) vicino alla frequenza
+            ypk = float(y[k])
+            ty = max(ypk - 7.0, top + 9.0)                    # punta del triangolo appena sopra il picco
+            ok = bool(c.get("call")) or (len(c.get("text", "").strip()) >= 8 and c.get("good", 0) >= 0.7)
+            col = GOOD if ok else "#ffffff"                   # verde = call o testo decodificato bene
+            lab = self.call_label(c) if self.call_label else None       # (nominativo, verde?) secondo le regole di conferma
+            if lab and lab[1]:
+                col = GOOD
+            cv.create_polygon(x - 5, ty - 9, x + 5, ty - 9, x, ty, outline=col, fill="", width=1)
+            if lab and x - last_cx >= 70:
+                last_cx = x
+                cv.create_text(x, max(ty - 24, top + 8), text=lab[0], fill=GOOD if lab[1] else "#ffffff",
+                               font=FONT_B, anchor="s")
+            if x - last_x >= 40:                              # evita testi sovrapposti tra canali vicini
                 last_x = x
-                if c["call"]:
-                    cv.create_text(x + 2, 0, text=c["call"], fill=GOOD, font=FONT_S, anchor="nw")
-                cv.create_text(x + 2, 11, text=f"{c['freq'] / 1000:.2f}", fill=ORANGE, font=FONT_S, anchor="nw")
-                cv.create_text(x + 2, 22, text=c.get("mode", "CW"), fill=GOOD, font=FONT_S, anchor="nw")
+                lvl = float(cols[k]) + off
+                cv.create_text(x, ty - 11, text=f"{lvl:.0f}", fill=col, font=FONT_S, anchor="s")
             self.wf.delete(f"m{c['id']}")
-            self.wf.create_line(x, 0, x, 8, fill=col, tags=f"m{c['id']}")
+        vf = self.vfo_hz
+        if vf is not None and lo <= vf <= hi:
+            x = self._x(vf)
+            txt = f"{vf / 1000.0:.3f} kHz"
+            self._vfo_band(cv, lo, hi, W, top - 4, bot, None)
+            right = x > W * 0.7
+            cv.create_text(x + (-4 if right else 4), bot - 36, text="▶ " + txt if not right else txt + " ◀", fill=VFO_COL,
+                           font=FONT_B, anchor="ne" if right else "nw")
         last_x = -999
         for f_hz, call in sorted(getattr(self, "rbn_marks", ())):
             if not (lo <= f_hz <= hi):
                 continue
             x = self._x(f_hz)
-            cv.create_line(x, bot - 10, x, bot, fill="#4cc9f0")
+            cv.create_line(x, bot - 10, x, bot, fill=GOOD)
             if x - last_x >= 56:
                 last_x = x
-                cv.create_text(x + 2, bot - 22, text=call, fill="#4cc9f0", font=FONT_S, anchor="nw")
+                cv.create_text(x + 2, bot - 22, text=call, fill=GOOD, font=FONT_S, anchor="nw")
         if self.zoom:
             fl, fh = self.full
             cv.create_text(W - 6, 6, text=f"Zoom ×{(fh - fl) / (hi - lo):.1f}", fill=WARN,
                            font=FONT_S, anchor="ne")
-        if snap["ranges"] is not None and not snap["ranges"]:
-            cv.create_text(W / 2, H / 2, text="Fuori bandplan: nessuna decodifica", fill=WARN,
-                           font=("Segoe UI", 12))
 
 
 # ============================================== finestra di decodifica flottante
@@ -444,7 +496,7 @@ class DecoderWindow(tk.Toplevel):
         self.last_n = ch["rawn"]
         self.lost = False
         self.title(f"{ch.get('mode', 'CW')} {ch['freq'] / 1000:.2f} kHz")
-        self.configure(bg=DEC_BG)
+        self.configure(bg=app.cfg.dec_bg)
         self.geometry(f"460x240+{app.winfo_rootx() + x}+{app.winfo_rooty() + y}")
         self.minsize(220, 100)
         self.resizable(True, True)
@@ -457,23 +509,24 @@ class DecoderWindow(tk.Toplevel):
         tk.Checkbutton(top, text="In primo piano", variable=self.top_v, command=self._topmost, bg="#111111",
                        fg="#aaaaaa", selectcolor="#111111", activebackground="#111111",
                        activeforeground="#ffffff", bd=0, highlightthickness=0).pack(side="right", padx=4)
+        tk.Button(top, text="Aspetto", command=lambda: app.dec_style_dialog(self), bg="#222222", fg="#dddddd",
+                  relief="flat", bd=0, padx=8).pack(side="right", padx=2)
         tk.Button(top, text="Pulisci", command=self.clear, bg="#222222", fg="#dddddd", relief="flat",
                   bd=0, padx=8).pack(side="right", padx=2)
         tk.Button(top, text="Sintonizza", command=self.tune, bg="#222222", fg="#dddddd", relief="flat",
                   bd=0, padx=8).pack(side="right", padx=2)
         self.info.pack_forget()
         self.info.pack(side="left", padx=6, pady=2)      # dopo i pulsanti: e' il testo a venire tagliato
-        fr = tk.Frame(self, bg=DEC_BG)
+        fr = tk.Frame(self, bg=app.cfg.dec_bg)
+        self.fr = fr
         fr.pack(fill="both", expand=True)
         sb = tk.Scrollbar(fr)
         sb.pack(side="right", fill="y")
-        self.txt = tk.Text(fr, wrap="word", bg=DEC_BG, fg=DEC_FG, insertbackground=DEC_FG, relief="flat",
-                           font=("Consolas", 13), padx=8, pady=6, yscrollcommand=sb.set, borderwidth=0,
+        self.txt = tk.Text(fr, wrap="word", relief="flat", padx=8, pady=6, yscrollcommand=sb.set, borderwidth=0,
                            state="disabled")
         self.txt.pack(fill="both", expand=True)
         sb.config(command=self.txt.yview)
-        self.txt.tag_configure("caller", foreground=CALLER, font=("Consolas", 13, "bold"))
-        self.txt.tag_configure("corr", foreground=CORRESP, font=("Consolas", 13, "bold"))
+        self.apply_style()
         leg = tk.Frame(self, bg="#111111")
         leg.pack(fill="x")
         tk.Label(leg, text="■ chiamante", bg="#111111", fg=CALLER, font=("Consolas", 8)).pack(side="left", padx=6)
@@ -481,6 +534,19 @@ class DecoderWindow(tk.Toplevel):
         self._topmost()
         self.text_all = ch["raw"].strip() + " " if ch["raw"] else ""
         self._render()
+
+    def apply_style(self):
+        """Carattere, dimensione e colori scelti dall'utente (valgono per tutte le finestre di decodifica)."""
+        c = self.app.cfg
+        fam, size = c.dec_font, max(6, int(c.dec_size))
+        try:
+            self.txt.configure(bg=c.dec_bg, fg=c.dec_fg, insertbackground=c.dec_fg, font=(fam, size))
+            self.txt.tag_configure("caller", foreground=CALLER, font=(fam, size, "bold"))
+            self.txt.tag_configure("corr", foreground=CORRESP, font=(fam, size, "bold"))
+            self.fr.configure(bg=c.dec_bg)
+            self.configure(bg=c.dec_bg)
+        except tk.TclError:
+            pass
 
     def _topmost(self):
         try:
@@ -490,6 +556,10 @@ class DecoderWindow(tk.Toplevel):
 
     def close(self):
         self.alive = False
+        try:
+            self.app.ctl.unpin_channel(self.chan_id)
+        except Exception:
+            pass
         self.destroy()
 
     def clear(self):
@@ -596,17 +666,19 @@ class SettingsDialog(tk.Toplevel):
         f = ttk.Frame(nb, padding=14)
         nb.add(f, text="Generale")
         self._row(f, 0, "Nominativo (spotter)", "my_call")
+        self._row(f, 15, "Il tuo locatore (Maidenhead)", "my_grid", hint="per la direzione (Dir °) in Spot DX, es. JN55")
         self._row(f, 1, "Sample rate DAX IQ (Hz)", "rate", ["24000", "48000", "96000", "192000"])
         self._row(f, 2, "Canale DAX IQ", "iq_channel", ["1", "2", "3", "4"])
         self._row(f, 3, "Ordine byte dei float IQ", "iq_endian", ["auto", "be", "le"])
         self._row(f, 4, "Soglia di rilevamento (dB)", "detect_db", hint="sul rumore")
         self._row(f, 5, "Porta cluster telnet", "telnet_port", hint="0 = disattivato")
+        self._row(f, 12, "Correzione livello (dB)", "dbm_offset", hint="dBFS del panadapter + correzione = dBm mostrati")
         self._row(f, 6, "Durata massima spot (min, 0 = illimitata)", "spot_max_age",
                   hint="elenco e radio; poi lo spot sparisce")
         self._check(f, 7, "Inverti I/Q (se i segnali sono specchiati)", "invert_iq")
         self._check(f, 8, "Invia gli spot al panadapter della radio", "spot_to_radio")
         self._check(f, 9, "Avviso sonoro per un nuovo Paese", "beep_new")
-        self._check(f, 10, "Cambiando banda sposta anche lo slice attivo", "band_moves_slice")
+        self._check(f, 10, "Cambiando banda sposta anche lo slice attivo (CW; GEN HF in USB)", "band_moves_slice")
         ttk.Label(f, text="Rate, canale, endian e porta valgono alla prossima connessione.",
                   style="Muted.TLabel").grid(row=11, column=0, columnspan=3, sticky="w", pady=(10, 0))
 
@@ -647,10 +719,10 @@ class SettingsDialog(tk.Toplevel):
             self.seg_v[band] = (c_, d_)
         ttk.Label(f, text="Il bandplan e' il limite massimo: nessuna modalita' decodifica fuori da esso.\n"
                           "'Decodifica' vuoto = tutto il bandplan; valori fuori dal bandplan vengono tagliati.",
-                  style="Muted.TLabel", justify="left").grid(row=16, column=0, columnspan=6,
+                  style="Muted.TLabel", justify="left").grid(row=6 + len(BAND_ORDER), column=0, columnspan=6,
                                                              sticky="w", pady=(10, 4))
         ttk.Button(f, text="Ripristina bandplan predefinito", command=self._reset_plan).grid(
-            row=17, column=0, columnspan=4, sticky="w", pady=(4, 0))
+            row=7 + len(BAND_ORDER), column=0, columnspan=4, sticky="w", pady=(4, 0))
 
     def _tab_digital(self, nb):
         f = ttk.Frame(nb, padding=14)
@@ -664,22 +736,23 @@ class SettingsDialog(tk.Toplevel):
         self._check(f, 6, "AMTOR / SITOR (FEC e ARQ)", "mode_amtor")
         self._check(f, 7, "PACTOR (livello I, 100 e 200 baud)", "mode_pactor")
         self._check(f, 8, "Riconoscimento automatico del modo (prova tutti i modi)", "mode_auto")
-        ttk.Label(f, text="Baud RTTY").grid(row=9, column=0, sticky="w", pady=(6, 0))
+        self._check(f, 9, "Packet HF 300 baud (AFSK 1600/1800 Hz, USB sullo slice)", "mode_hfpacket")
+        ttk.Label(f, text="Baud RTTY").grid(row=13, column=0, sticky="w", pady=(6, 0))
         self.baud_v = tk.StringVar(value=self.cfg.rtty_baud)
         ttk.Combobox(f, textvariable=self.baud_v, state="readonly", width=8,
-                     values=["auto", "45.45", "50", "75", "100"]).grid(row=9, column=1, sticky="w", pady=(6, 0))
+                     values=["auto", "45.45", "50", "75", "100"]).grid(row=13, column=1, sticky="w", pady=(6, 0))
         ttk.Label(f, text="Bandplan digitale (kHz): RTTY/PSK non vengono mai decodificati fuori da questi limiti",
-                  style="Muted.TLabel").grid(row=10, column=0, columnspan=4, sticky="w", pady=(10, 2))
+                  style="Muted.TLabel").grid(row=14, column=0, columnspan=4, sticky="w", pady=(10, 2))
         self.dig_v = {}
         for r, band in enumerate(BAND_ORDER):
             lo, hi = self.cfg.bandplan_dig[band]
-            ttk.Label(f, text=band, font=FONT_B).grid(row=11 + r, column=0, sticky="w", padx=4, pady=1)
+            ttk.Label(f, text=band, font=FONT_B).grid(row=15 + r, column=0, sticky="w", padx=4, pady=1)
             a, b = tk.StringVar(value=f"{lo:g}"), tk.StringVar(value=f"{hi:g}")
-            ttk.Entry(f, textvariable=a, width=9).grid(row=11 + r, column=1, padx=4)
-            ttk.Entry(f, textvariable=b, width=9).grid(row=11 + r, column=2, padx=4)
+            ttk.Entry(f, textvariable=a, width=9).grid(row=15 + r, column=1, padx=4)
+            ttk.Entry(f, textvariable=b, width=9).grid(row=15 + r, column=2, padx=4)
             self.dig_v[band] = (a, b)
         ttk.Button(f, text="Ripristina predefiniti", command=self._reset_dig).grid(
-            row=21, column=0, columnspan=3, sticky="w", pady=(8, 0))
+            row=15 + len(BAND_ORDER), column=0, columnspan=3, sticky="w", pady=(8, 0))
 
     def _reset_dig(self):
         for band, (lo, hi) in default_dig_plan().items():
@@ -721,7 +794,7 @@ class SettingsDialog(tk.Toplevel):
         self._check(f, 5, "Verifica i call con il master (preferisce i call noti)", "use_master")
         self._check(f, 6, "Spotta solo call presenti nel master", "master_only")
         self._check(f, 7, "Correggi con il master i call a distanza 1", "master_correct")
-        self._check(f, 8, "Tra call simili sulla stessa frequenza tieni il piu' ripetuto", "verify_similar")
+        self._check(f, 8, "Tra call simili sulla stessa frequenza vince quello nel master (poi il piu' ripetuto)", "verify_similar")
         self._check(f, 9, "Separa le parole CW incollate (CQDX -> CQ DX) con vocabolari EN/IT/radioamatori", "split_words")
         ttk.Label(f, text="Con il log importato gli spot sono colorati: nuovo Paese, nuova banda, lavorato.\n"
                           "Senza log non si puo' sapere cosa e' nuovo e la colonna Stato resta vuota.",
@@ -801,12 +874,115 @@ SORT_KEYS = {
     "band": lambda s: BAND_ORDER.index(s["band"]) if s.get("band") in BAND_ORDER else 99,
     "entity": lambda s: s.get("entity") or "~", "snr": lambda s: s["snr"], "qual": lambda s: s.get("quality", 0), "wpm": lambda s: s["wpm"],
     "mode": lambda s: s.get("mode", "CW"),
+    "dir": lambda s: s.get("_dir", 999),
     "status": lambda s: {NEW_DXCC: 0, NEW_BAND: 1, WORKED: 2}.get(s.get("status", ""), 3),
 }
 SPOT_COLS = (("utc", "UTC", 62, "center"), ("age", "Età", 56, "center"),
-             ("call", "Nominativo", 120, "w"), ("freq", "kHz", 86, "e"), ("band", "Banda", 56, "center"),
-             ("entity", "Paese", 200, "w"), ("status", "Stato", 120, "w"),
-             ("snr", "dB", 44, "center"), ("qual", "Q%", 44, "center"), ("mode", "Modo", 70, "center"), ("wpm", "WPM/Bd", 60, "center"))
+             ("call", "Nominativo", 120, "w"), ("freq", "kHz", 86, "e"), ("mode", "Modo", 70, "center"),
+             ("band", "Banda", 60, "center"), ("entity", "Paese", 210, "w"), ("dir", "Dir °", 54, "center"),
+             ("status", "Stato", 110, "center"),
+             ("snr", "dB", 50, "center"), ("qual", "Q%", 50, "center"),
+             ("wpm", "WPM/Bd", 70, "center"))
+
+
+class ColumnCustomizer:
+    """Colonne di una Treeview modificabili dall'utente: larghezza (trascinando il bordo), posizione (trascinando
+    l'intestazione su un'altra colonna) e allineamento dell'etichetta (tasto destro sull'intestazione).
+    La disposizione viene salvata nella configurazione."""
+
+    def __init__(self, tv, cols, load, save, sort_cmd=None):
+        self.tv, self.cols, self.save = tv, list(cols), save
+        self.default = {c[0]: (c[1], c[2], c[3]) for c in cols}
+        self.order = [c[0] for c in cols]
+        self.width = {c[0]: c[2] for c in cols}
+        self.anchor = {c[0]: c[3] for c in cols}
+        self.sort_cmd = sort_cmd
+        try:
+            d = json.loads(load() or "{}")
+            o = [k for k in d.get("order", []) if k in self.default]
+            if "dir" in self.default and "dir" not in o:         # disposizione salvata prima della colonna Dir: nuovo ordine
+                o = []
+            self.order = o + [k for k in self.order if k not in o]
+            for k, v in d.get("width", {}).items():
+                if k in self.width:
+                    self.width[k] = max(24, int(v))
+            for k, v in d.get("anchor", {}).items():
+                if k in self.anchor and v in ("w", "center", "e"):
+                    self.anchor[k] = v
+        except (ValueError, TypeError, AttributeError):
+            pass
+        self._drag = None
+        self.apply()
+        tv.bind("<ButtonPress-1>", self._press, add="+")
+        tv.bind("<ButtonRelease-1>", self._release, add="+")
+        tv.bind("<Button-3>", self._menu, add="+")
+        self.menu = tk.Menu(tv, tearoff=0, bg=PANEL2, fg=FG)
+        self._menu_col = None
+
+    def apply(self):
+        tv = self.tv
+        for k in self.order:
+            t = self.default[k][0]
+            tv.heading(k, text=t, anchor=self.anchor[k], **({"command": (lambda c=k: self.sort_cmd(c))} if self.sort_cmd else {}))
+            tv.column(k, width=self.width[k], minwidth=24, anchor=self.anchor[k], stretch=(k == "entity"))
+        tv.configure(displaycolumns=self.order)
+
+    def _col_at(self, x):
+        c = self.tv.identify_column(x)
+        try:
+            return self.order[int(c.lstrip("#")) - 1]
+        except (ValueError, IndexError):
+            return None
+
+    def _press(self, e):
+        reg = self.tv.identify_region(e.x, e.y)
+        self._drag = (self._col_at(e.x), e.x) if reg == "heading" else None
+
+    def _release(self, e):
+        d, self._drag = self._drag, None
+        tv = self.tv
+        if d and d[0] and abs(e.x - d[1]) > 10 and tv.identify_region(e.x, e.y) == "heading":
+            tgt = self._col_at(e.x)
+            if tgt and tgt != d[0]:                               # sposta la colonna trascinata davanti/dietro alla destinazione
+                self.order.remove(d[0])
+                self.order.insert(self.order.index(tgt) + (1 if e.x > d[1] else 0), d[0])
+                self.apply()
+        for k in self.order:                                      # larghezze eventualmente cambiate col bordo
+            try:
+                self.width[k] = int(tv.column(k, "width"))
+            except tk.TclError:
+                pass
+        self.persist()
+
+    def _menu(self, e):
+        if self.tv.identify_region(e.x, e.y) != "heading":
+            return
+        self._menu_col = self._col_at(e.x)
+        if not self._menu_col:
+            return "break"
+        m = self.menu
+        m.delete(0, "end")
+        for lbl, a in (("Etichetta a sinistra", "w"), ("Etichetta al centro", "center"), ("Etichetta a destra", "e")):
+            m.add_command(label=lbl, command=lambda a=a: self.set_anchor(self._menu_col, a))
+        m.add_separator()
+        m.add_command(label="Ripristina le colonne", command=self.reset)
+        m.tk_popup(e.x_root, e.y_root)
+        return "break"
+
+    def set_anchor(self, col, a):
+        self.anchor[col] = a
+        self.apply()
+        self.persist()
+
+    def reset(self):
+        self.order = [c[0] for c in self.cols]
+        self.width = {c[0]: c[2] for c in self.cols}
+        self.anchor = {c[0]: c[3] for c in self.cols}
+        self.apply()
+        self.persist()
+
+    def persist(self):
+        self.save(json.dumps({"order": self.order, "width": self.width, "anchor": self.anchor}))
 
 
 def fmt_age(sec):
@@ -819,8 +995,9 @@ def fmt_age(sec):
 
 
 class App(tk.Tk):
-    def __init__(self):
+    def __init__(self, edition="flex"):
         super().__init__()
+        self.edition = edition
         self.brand = (APP_NAME, __version__)
         self.title(f"{self.brand[0]} {self.brand[1]}")
         self.geometry("1280x900")
@@ -833,6 +1010,14 @@ class App(tk.Tk):
         except Exception:
             pass
         self.cfg = Config.load()
+        from . import i18n
+        inst = i18n.read_install_lang()
+        if inst and inst != self.cfg.ui_lang_inst:          # nuova scelta della lingua nell'installer: vale per menu e guida
+            self.cfg.ui_lang_inst = inst
+            self.cfg.ui_lang = self.cfg.help_lang = inst
+        elif not self.cfg.ui_lang:
+            self.cfg.ui_lang = self.cfg.help_lang or "it"
+        i18n.install(self.cfg.ui_lang)
         import re
         if re.fullmatch(r"\d+x\d+[+-]\d+[+-]\d+", self.cfg.win_geometry or ""):
             self.geometry(self.cfg.win_geometry)
@@ -881,25 +1066,65 @@ class App(tk.Tk):
         self.status = ttk.Label(top, text="", style="Muted.TLabel")
         self.status.pack(side="left", padx=6)
         ttk.Button(top, text="Impostazioni…", command=self._settings).pack(side="right")
+        self._pp_img = None
+        try:
+            from .paypal_icon import PAYPAL_PNG_B64
+            self._pp_img = tk.PhotoImage(data=PAYPAL_PNG_B64)
+        except Exception:
+            pass
+        ttk.Button(top, text="Buy me a coffee", image=self._pp_img, compound="left",
+                   command=self._donate).pack(side="right", padx=(0, 6))
         ttk.Button(top, text="Aiuto", command=self._help).pack(side="right", padx=6)
+        ttk.Button(top, text="IT" if self.cfg.ui_lang == "en" else "EN", width=3, command=self._toggle_lang).pack(side="right")
 
         bar = ttk.Frame(self, padding=(10, 6, 10, 2))
         bar.pack(fill="x")
+        bar2 = ttk.Frame(self, padding=(10, 0, 10, 2))          # seconda riga: WSPR e Marittimo (la prima e' piena)
+        bar2.pack(fill="x")
+        from .bands import EXTRA_PLAN
         self.band_btns = {}
+        self._sel = None                 # unico pulsante verde: GEN HF
+        ttk.Label(bar, text="Banda").pack(side="left", padx=(0, 4))
+        self.band_var = tk.StringVar(value="")
+        self.band_cb = ttk.Combobox(bar, textvariable=self.band_var, state="readonly", width=6,
+                                    values=[n for n in BAND_ORDER if n not in EXTRA_PLAN])
+        self.band_cb.pack(side="left")
+        self.band_cb.bind("<<ComboboxSelected>>", lambda e: self._band(self.band_var.get()))
         for name in BAND_ORDER:
-            b = ttk.Button(bar, text=name, style="Band.TButton", width=4,
+            if name not in EXTRA_PLAN or name == "V/U/SHF":      # V/U/SHF non esiste con il DAX IQ (HF + 6 m)
+                continue
+            b = ttk.Button(bar, text=name, style="Band.TButton", width=max(4, len(name) + 1),
                            command=lambda n=name: self._band(n))
-            b.pack(side="left", padx=1)
+            b.pack(side="left", padx=(8 if name == "GEN HF" else 1, 1))
             self.band_btns[name] = b
-        ttk.Label(bar, text="  Decodifica").pack(side="left", padx=(14, 4))
+        self.wide_btns = {}
+        from .wspr import band_labels
+        self.wspr_var = tk.StringVar(value="Scegli banda")
+        self.wspr_cb = ttk.Combobox(bar2, textvariable=self.wspr_var, state="readonly", width=12, values=band_labels(60.0))
+        ttk.Label(bar2, text="WSPR").pack(side="left", padx=(0, 4))
+        self.wspr_cb.pack(side="left", padx=(0, 1))
+        self.wspr_cb.bind("<<ComboboxSelected>>", lambda e: self._wspr_pick(self.wspr_var.get()))
+        self.mar_var = tk.StringVar(value="Scegli frequenza")
+        self.mar_cb = ttk.Combobox(bar2, textvariable=self.mar_var, state="readonly", width=16,
+                                   values=[f"NAVTEX {f:g} kHz" for f in (518.0, 490.0, 4209.5, 8416.5, 12579.0, 16806.5)])
+        ttk.Label(bar2, text="Marittimo").pack(side="left", padx=(14, 4))
+        self.mar_cb.pack(side="left", padx=(0, 1))
+        self.mar_cb.bind("<<ComboboxSelected>>", lambda e: self._navtex_pick(self.mar_var.get()))
+        ttk.Label(bar, text="Decodifica").pack(side="left", padx=(8, 3))
         self.mode_var = tk.StringVar(value=MODE_LABELS[self.cfg.decode_mode])
-        cb = ttk.Combobox(bar, textvariable=self.mode_var, state="readonly", width=12,
+        cb = ttk.Combobox(bar, textvariable=self.mode_var, state="readonly", width=10,
                           values=[MODE_LABELS[m] for m in MODES])
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", self._mode_changed)
         self._build_modes_menu(bar)
-        self.range_lbl = ttk.Label(bar, text="", style="Muted.TLabel")
-        self.range_lbl.pack(side="left", padx=4)
+        ttk.Label(bar, text="Filtro").pack(side="left", padx=(8, 2))
+        self.v_bw = tk.StringVar(value=f"{int(self.cfg.cw_bw)} Hz")
+        bwc = ttk.Combobox(bar, textvariable=self.v_bw, state="readonly", width=7,
+                           values=[f"{b} Hz" for b in BW_CHOICES])
+        bwc.pack(side="left")
+        bwc.bind("<<ComboboxSelected>>", lambda e: setattr(self.cfg, "cw_bw", float(self.v_bw.get().split()[0])))
+        self.range_lbl = ttk.Label(bar, text="", style="Muted.TLabel", width=9)   # troncato: lascia posto ad AFC e Autotune
+        # self.range_lbl non e' visibile nella barra (poco spazio): il bandplan attivo e' nel menu Decodifica e nel log
         self.cursor_lbl = ttk.Label(bar, text="", font=FONT_MONO)
         self.cursor_lbl.pack(side="right")
         self.v_spec = tk.BooleanVar(value=self.cfg.show_spec)
@@ -907,6 +1132,9 @@ class App(tk.Tk):
         self.v_out = tk.BooleanVar(value=self.cfg.show_bottom)
         for txt, var in (("Output", self.v_out), ("Waterfall", self.v_wf), ("Panadapter", self.v_spec)):
             ttk.Checkbutton(bar, text=txt, variable=var, command=self._apply_layout).pack(side="right", padx=4)
+        self.v_autotune = tk.BooleanVar(value=self.cfg.autotune)
+        ttk.Checkbutton(bar, text="Autotune", variable=self.v_autotune,
+                        command=lambda: setattr(self.cfg, "autotune", bool(self.v_autotune.get()))).pack(side="right", padx=4)
         self.v_afc = tk.BooleanVar(value=self.cfg.afc)
         ttk.Checkbutton(bar, text="AFC", variable=self.v_afc,
                         command=lambda: setattr(self.cfg, "afc", bool(self.v_afc.get()))).pack(side="right", padx=8)
@@ -919,6 +1147,7 @@ class App(tk.Tk):
         self.main_pw.pack(fill="both", expand=True, padx=10, pady=(4, 0))
         self.view = SpectrumView(self.main_pw, self._tune, self._motion)
         self.view.on_context = self.open_decoder_at
+        self.view.call_label = self._call_label
         self.bottom = ttk.Frame(self.main_pw)
         self.main_pw.add(self.view, minsize=60, stretch="always")
         self.main_pw.add(self.bottom, minsize=120, stretch="always")
@@ -955,8 +1184,8 @@ class App(tk.Tk):
         ent.bind("<KeyRelease>", lambda e: self._filters_changed())
         ttk.Button(flt, text="Cancella", command=self._clear_spots).pack(side="right")
         ttk.Button(flt, text="Esporta ADIF", command=lambda: self._export("adi")).pack(side="right", padx=4)
-        ttk.Button(flt, text="Esporta CSV", command=lambda: self._export("csv")).pack(side="right", padx=4)
         ttk.Button(flt, text="Importa log ADIF…", command=self.import_adif).pack(side="right", padx=4)
+        ttk.Button(flt, text="Esporta CSV", command=lambda: self._export("csv")).pack(side="right", padx=4)
 
         nb = ttk.Notebook(self.bottom)
         nb.pack(fill="both", expand=True, pady=(0, 4))
@@ -964,9 +1193,11 @@ class App(tk.Tk):
         tab = ttk.Frame(nb)
         nb.add(tab, text="Spot DX")
         self.spot_tv = ttk.Treeview(tab, columns=[c[0] for c in SPOT_COLS], show="headings")
-        for c, t, w, a in SPOT_COLS:
-            self.spot_tv.heading(c, text=t, command=lambda c=c: self._sort_by(c))
-            self.spot_tv.column(c, width=w, anchor=a, stretch=(c == "entity"))
+        def _save_cols(js):
+            self.cfg.spot_cols = js
+            self.cfg.save()
+        self.spot_cols = ColumnCustomizer(self.spot_tv, SPOT_COLS, lambda: self.cfg.spot_cols, _save_cols,
+                                          sort_cmd=self._sort_by)
         sb = ttk.Scrollbar(tab, orient="vertical", command=self.spot_tv.yview)
         self.spot_tv.configure(yscrollcommand=sb.set)
         self.spot_tv.pack(side="left", fill="both", expand=True)
@@ -984,10 +1215,10 @@ class App(tk.Tk):
 
         tab2 = ttk.Frame(nb)
         nb.add(tab2, text="Canali attivi")
-        cols = ("freq", "call", "mode", "snr", "wpm", "q", "text")
+        cols = ("freq", "call", "mode", "afc", "snr", "wpm", "q", "text")
         self.ch_tv = ttk.Treeview(tab2, columns=cols, show="headings")
         for c, t, w, a in (("freq", "kHz", 90, "e"), ("call", "Call", 100, "center"), ("mode", "Modo", 80, "center"),
-                           ("snr", "dB", 50, "center"), ("wpm", "WPM/Bd", 60, "center"), ("q", "Qualità", 70, "center"),
+                           ("afc", "AFC Δf Hz", 80, "center"), ("snr", "dB", 50, "center"), ("wpm", "WPM/Bd", 60, "center"), ("q", "Qualità", 70, "center"),
                            ("text", "Testo decodificato", 520, "w")):
             self.ch_tv.heading(c, text=t)
             self.ch_tv.column(c, width=w, anchor=a, stretch=(c == "text"))
@@ -996,6 +1227,8 @@ class App(tk.Tk):
         self.ch_tv.bind("<Button-3>", self._ch_ctx)
 
         self._build_rbn_tab(nb)
+        self._build_wide_tab(nb)
+        self._build_wspr_tab(nb)
 
         tab3 = ttk.Frame(nb)
         nb.add(tab3, text="Log")
@@ -1005,6 +1238,102 @@ class App(tk.Tk):
 
         self.footer = ttk.Label(self, text="", style="Muted.TLabel", padding=(10, 0, 10, 6))
         self.footer.pack(fill="x")
+
+    # ------------------------------------------------------------ PACKET HF
+    def _build_wide_tab(self, nb):
+        tab = ttk.Frame(nb)
+        nb.add(tab, text="PACKET HF")
+        bar = ttk.Frame(tab, padding=(6, 4))
+        bar.pack(fill="x")
+        ttk.Label(bar, text="Packet AX.25 a 300 baud (AFSK 1600/1800 Hz, USB): sintonizza lo slice sulla frequenza, es. 14.103 MHz.",
+                  style="Muted.TLabel").pack(side="left")
+        ttk.Button(bar, text="Cancella", command=self._wide_clear).pack(side="right")
+        cols = (("utc", "UTC", 56, "center"), ("kind", "Tipo", 56, "center"), ("freq", "kHz", 90, "e"),
+                ("id", "ID / Reg.", 110, "w"), ("text", "Contenuto", 760, "w"))
+        tv = ttk.Treeview(tab, columns=[c[0] for c in cols], show="headings", height=6)
+        for c, t, w, a in cols:
+            tv.heading(c, text=t)
+            tv.column(c, width=w, anchor=a, stretch=(c == "text"))
+        sb = ttk.Scrollbar(tab, orient="vertical", command=tv.yview)
+        tv.configure(yscrollcommand=sb.set)
+        tv.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        tv.tag_configure("PktHF", foreground="#e0b0ff")
+        tv.tag_configure("bad", foreground="#7d8a97")
+        self.wide_tv = tv
+        self.wide_rows = {}                      # chiave -> iid
+        self.ctl.on_wide = lambda it: self.q.put(("wide", it))
+
+    # ------------------------------------------------------------ WSPR
+    def _build_wspr_tab(self, nb):
+        tab = ttk.Frame(nb)
+        nb.add(tab, text="WSPR")
+        self.wspr_tab = tab
+        bar = ttk.Frame(tab, padding=(6, 4))
+        bar.pack(fill="x")
+        ttk.Label(bar, text="Scegli la banda con il menu WSPR nella barra: il ricevitore va sul dial in USB. "
+                            "Le decodifiche compaiono a ogni minuto pari (finestra di 2 minuti).",
+                  style="Muted.TLabel").pack(side="left")
+        ttk.Button(bar, text="Cancella", command=self._wspr_clear).pack(side="right")
+        self.wspr_status = ttk.Label(bar, text="", style="Muted.TLabel")
+        self.wspr_status.pack(side="right", padx=8)
+        cols = (("utc", "UTC", 70, "center"), ("snr", "dB", 44, "center"), ("dt", "DT", 50, "center"),
+                ("freq", "MHz", 100, "e"), ("call", "Nominativo", 110, "w"), ("grid", "Locatore", 70, "center"),
+                ("dbm", "dBm", 50, "center"), ("entity", "Paese", 260, "w"))
+        tv = ttk.Treeview(tab, columns=[c[0] for c in cols], show="headings", height=6)
+        for c, t, w, a in cols:
+            tv.heading(c, text=t)
+            tv.column(c, width=w, anchor=a, stretch=(c == "entity"))
+        sb = ttk.Scrollbar(tab, orient="vertical", command=tv.yview)
+        tv.configure(yscrollcommand=sb.set)
+        tv.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.wspr_tv = tv
+        self.wspr_rows = {}
+
+    def _wspr_clear(self):
+        self.wspr_tv.delete(*self.wspr_tv.get_children())
+        self.wspr_rows.clear()
+
+    def _wspr_item(self, it):
+        tv = self.wspr_tv
+        ent = ""
+        try:
+            e = self.dxcc.lookup(it["id"])
+            ent = (getattr(e, "name", None) or (e.get("name") if isinstance(e, dict) else "") or "") if e else ""
+        except Exception:
+            pass
+        vals = (time.strftime("%H:%M", time.gmtime(it["time"])), f"{it['snr']:+d}", f"{it['dt']:+.1f}",
+                f"{it['freq_khz'] / 1000.0:.6f}", it["id"], it["grid"], it["dbm"], ent)
+        if it["key"] in self.wspr_rows and tv.exists(self.wspr_rows[it["key"]]):
+            return
+        self.wspr_rows[it["key"]] = tv.insert("", 0, values=vals)
+        self._log(f"WSPR {it['id']} {it['grid']} {it['dbm']} dBm  {it['snr']:+d} dB  {it['freq_khz'] / 1000.0:.6f} MHz")
+        kids = tv.get_children()
+        if len(kids) > 500:
+            tv.delete(*kids[500:])
+        self.wspr_status.configure(text=f"{len(kids)} decodifiche")
+
+    def _wide_clear(self):
+        self.wide_tv.delete(*self.wide_tv.get_children())
+        self.wide_rows.clear()
+
+    def _wide_item(self, it):
+        if it.get("kind") == "WSPR":
+            return self._wspr_item(it)
+        tv = self.wide_tv
+        vals = (time.strftime("%H:%M:%S", time.gmtime(it["time"])), it["kind"], f"{it['freq_khz']:.3f}", it["id"],
+                it["text"])
+        tags = (it["kind"],) if it["ok"] else ("bad",)
+        iid = self.wide_rows.get(it["key"])
+        if iid and tv.exists(iid):
+            tv.item(iid, values=vals, tags=tags)
+        else:
+            self.wide_rows[it["key"]] = tv.insert("", 0, values=vals, tags=tags)
+            self._log(f"{it['kind']} {it['freq_khz'] / 1000:.4f} MHz {it['id']}: {it['text'][:90]}")
+            kids = tv.get_children()
+            if len(kids) > 500:
+                tv.delete(*kids[500:])
 
     # ------------------------------------------------------------ RBN
     RBN_COLS = (("utc", "UTC", 56, "center"), ("age", "Età", 52, "center"), ("call", "Spottato", 110, "w"),
@@ -1174,31 +1503,27 @@ class App(tk.Tk):
         self.log.see("end")
         self.log.configure(state="disabled")
 
-    def _help(self):
-        from .manual import MANUAL
-        w = tk.Toplevel(self)
-        w.title("Manuale - " + self.brand[0])
-        w.configure(bg=BG)
-        w.geometry("760x640")
-        bar = ttk.Frame(w, padding=6)
-        bar.pack(fill="x", side="bottom")
+    def _help(self, start=None, lang=None):
+        from .helpwin import HelpWindow
+        old = getattr(self, "_help_win", None)
+        if old is not None and old.winfo_exists() and lang is None:
+            old.lift()
+            if start:
+                old.show(start)
+            return
+        if lang:
+            self.cfg.help_lang = lang
+            self.cfg.save()
+        lang = getattr(self.cfg, "help_lang", "it")
+        self._help_win = HelpWindow(self, ("Help - " if lang == "en" else "Guida - ") + self.brand[0],
+                                    dict(bg=BG, panel=PANEL, fg=FG, acc=ACCENT), start, lang)
 
-        def save():
-            from tkinter import filedialog
-            f = filedialog.asksaveasfilename(parent=w, defaultextension=".txt", initialfile="MANUALE.txt")
-            if f:
-                with open(f, "w", encoding="utf-8") as fh:
-                    fh.write(MANUAL)
-        ttk.Button(bar, text="Salva come file…", command=save).pack(side="left")
-        ttk.Button(bar, text="Chiudi", command=w.destroy).pack(side="right")
-        sb = ttk.Scrollbar(w)
-        sb.pack(side="right", fill="y")
-        t = tk.Text(w, wrap="word", bg=PANEL, fg=FG, relief="flat", font=("Segoe UI", 10), padx=14, pady=10,
-                    yscrollcommand=sb.set, borderwidth=0)
-        t.pack(fill="both", expand=True)
-        sb.config(command=t.yview)
-        t.insert("1.0", MANUAL)
-        t.configure(state="disabled")
+    def _donate(self):
+        import webbrowser
+        try:
+            webbrowser.open(self.cfg.donate_url)
+        except Exception:
+            pass
 
     def _settings(self):
         self._dlg = SettingsDialog(self)
@@ -1226,7 +1551,13 @@ class App(tk.Tk):
                           command=self._modes_changed)
         m.add_separator()
         for key, label in (("mode_cw", "CW"), ("mode_rtty", "RTTY"), ("mode_psk31", "PSK31"),
-                           ("mode_psk63", "PSK63"), ("mode_amtor", "AMTOR / SITOR"), ("mode_pactor", "PACTOR")):
+                           ("mode_psk63", "PSK63"), ("mode_amtor", "AMTOR / SITOR / NAVTEX"), ("mode_pactor", "PACTOR"),
+                           ("mode_hfpacket", "Packet HF 300 baud (USB sul VFO)")):
+            v = tk.BooleanVar(value=bool(getattr(self.cfg, key)))
+            self.mv[key] = v
+            m.add_checkbutton(label=label, variable=v, command=self._modes_changed)
+        m.add_separator()
+        for key, label in (("mode_wspr", "WSPR (usa il menu WSPR della barra)"),):
             v = tk.BooleanVar(value=bool(getattr(self.cfg, key)))
             self.mv[key] = v
             m.add_checkbutton(label=label, variable=v, command=self._modes_changed)
@@ -1252,7 +1583,7 @@ class App(tk.Tk):
         for k, v in self.mv.items():
             setattr(c, k, bool(v.get()))
         if not (c.mode_cw or c.mode_rtty or c.mode_psk31 or c.mode_psk63 or c.mode_amtor or c.mode_pactor
-                or c.mode_auto):
+                or c.mode_auto or c.mode_acars or c.mode_rds or c.mode_vdl2 or c.mode_packet or c.mode_wspr or c.mode_hfpacket):
             c.mode_cw = True
             self.mv["mode_cw"].set(True)
         c.rtty_baud, c.rtty_reverse = self.baud_var.get(), bool(self.rev_var.get())
@@ -1273,23 +1604,144 @@ class App(tk.Tk):
         if self.ctl.connected:
             self.ctl.apply_config()
 
+    def _toggle_lang(self):
+        """Cambia la lingua di menu e guida (si applica al riavvio del programma)."""
+        new = "it" if self.cfg.ui_lang == "en" else "en"
+        self.cfg.ui_lang = self.cfg.help_lang = new
+        self.cfg.save()
+        messagebox.showinfo(APP_NAME, "Lingua impostata: italiano. Riavvia il programma per applicarla." if new == "it"
+                            else "Language set to English. Restart the program to apply it.")
+
     def _band(self, name):
+        """Lista a tendina delle bande radioamatoriali e pulsanti GEN HF / V/U/SHF."""
+        from .bands import EXTRA_PLAN
+        if name in EXTRA_PLAN and self.cfg.wide_band == name and self._sel == name:    # secondo clic: deseleziona
+            self.cfg.wide_band = ""
+            self._sel = None
+            self.cfg.save()
+            if self.ctl.connected:
+                getattr(self.ctl, "_sync_center", self.ctl.apply_config)()
+            self._update_band_buttons()
+            self._log(f"{name} disattivato: decodifica solo nel bandplan delle bande radioamatoriali")
+            return
+        self._sel = name if name in EXTRA_PLAN else None
+        self._auto_modes(name)
         if self.ctl.connected:
             threading.Thread(target=self.ctl.go_band, args=(name,), daemon=True).start()
+        elif name in EXTRA_PLAN:
+            self.cfg.wide_band = name
+        self._update_band_buttons()
+
+    HF_MODES = ("mode_cw", "mode_rtty", "mode_pactor", "mode_amtor", "mode_psk31", "mode_psk63", "mode_hfpacket")
+    ALL_MODES = HF_MODES + ("mode_wspr",)
+
+    def _set_modes(self, on_keys, auto=False):
+        """Abilita esattamente i modi indicati (gli altri vengono disattivati) e aggiorna menu Modi e motore.
+        auto=True mantiene attivo il riconoscimento automatico del modo (bande HF)."""
+        on = set(on_keys)
+        for k in self.ALL_MODES:
+            setattr(self.cfg, k, k in on)
+            self.mv[k].set(k in on)
+        self.cfg.mode_auto = bool(auto)
+        self.auto_var.set(bool(auto))
+        self.cfg.save()
+        self._modes_label()
+        if self.ctl.engine:
+            with self.ctl.engine.lock:
+                for cid in [i for i, ch in self.ctl.engine.channels.items() if ch.mode != "CW"]:
+                    self.ctl.engine.channels.pop(cid)
+
+    def _auto_modes(self, name):
+        """Bande HF (160-10 m) e GEN HF: solo CW, RTTY, PACTOR, AMTOR/SITOR, PSK31, PSK63.
+        V/U/SHF: solo Packet."""
+        self._set_modes(self.HF_MODES, auto=True)           # bande HF: riconoscimento automatico del modo attivo
 
     def _update_band_buttons(self):
+        from .bands import EXTRA_PLAN, band_of
+        wb = self.cfg.wide_band
+        sel = self._sel
+        if not wb or (sel in EXTRA_PLAN and sel != wb):
+            sel = None
+        if wb and sel is None:
+            sel = wb
+        self._sel = sel
         cur = None
-        if self.ctl.engine:
-            from .bands import band_of
-            cur = band_of(self.ctl.engine.center / 1000.0, active_plan(self.cfg))
+        if not wb and self.ctl.engine:
+            plan = {k: v for k, v in active_plan(self.cfg).items() if k not in EXTRA_PLAN}
+            cur = band_of(self.ctl.engine.center / 1000.0, plan)
+        if cur != self.band_var.get() and not (cur is None and self.band_var.get() == ""):
+            self.band_var.set(cur or "")
         for n, b in self.band_btns.items():
-            b.configure(style="BandOn.TButton" if n == cur else "Band.TButton")
+            b.configure(style="BandGreen.TButton" if n == sel else "Band.TButton")
         self._cur_band = cur
+        if not self.cfg.mode_wspr and self.wspr_var.get() != "Scegli banda":
+            self.wspr_var.set("Scegli banda")
+        if self.mar_var.get() != "Scegli frequenza" and not (self.cfg.wide_band == "GEN HF" and self.cfg.mode_amtor
+                                                      and not self.cfg.mode_cw):
+            self.mar_var.set("Scegli frequenza")
+
+    def _navtex_pick(self, label):
+        """Menu Marittimo: NAVTEX (SITOR-B) sulla frequenza scelta; solo il decoder AMTOR/SITOR, GEN HF, USB."""
+        try:
+            khz = float(label.split()[1])
+        except (IndexError, ValueError):
+            return
+        self._sel = None
+        self.mar_var.set(label)
+        self._set_modes(("mode_amtor",))
+        self.cfg.wide_band = "GEN HF"
+        self.cfg.save()
+        if self.ctl.connected:
+            threading.Thread(target=self.ctl.preset_navtex, args=(khz,), daemon=True).start()
+        else:
+            self._log(f"NAVTEX {khz:g} kHz selezionato; la sintonia avviene alla connessione")
+        self._update_band_buttons()
+
+    def _wspr_pick(self, label):
+        """Menu WSPR: porta lo slice sul dial della banda scelta (USB) e attiva solo la decodifica WSPR."""
+        from .wspr import dial_of
+        hz = dial_of(label)
+        if hz is None:
+            return
+        self._sel = None
+        self.wspr_var.set(label)
+        self._set_modes(("mode_wspr",))
+        self.cfg.wspr_dial = float(hz)
+        self.cfg.save()
+        if self.ctl.connected:
+            threading.Thread(target=self.ctl.preset_wspr, args=(hz,), daemon=True).start()
+        else:
+            self._log(f"WSPR: dial {hz / 1e6:.4f} MHz selezionato; la sintonia avviene alla connessione")
+        self._update_band_buttons()
+        try:
+            self.nb.select(self.wspr_tab)
+        except Exception:
+            pass
 
     def _tune(self, khz):
         if not self.ctl.connected:
             return
+        if getattr(self.cfg, "autotune", False):
+            khz = self._autotune(khz)
         threading.Thread(target=self.ctl.tune, args=(khz,), daemon=True).start()
+
+    def _autotune(self, khz, span_hz=300.0):
+        """Autotune: il doppio clic si aggancia alla frequenza esatta del segnale CW/RTTY piu' vicino
+        (entro ±300 Hz); se non c'e' nulla di rilevato si sintonizza dove si e' cliccato."""
+        snap = self._snap
+        if not snap:
+            return khz
+        best = None
+        for c in snap.get("channels", ()):
+            if c.get("mode", "CW") not in ("CW", "RTTY"):
+                continue
+            d = abs(c["freq"] - khz * 1000.0)
+            if d <= span_hz and (best is None or d < best[0]):
+                best = (d, c["freq"])
+        if best is None:
+            return khz
+        self._log(f"Autotune: {khz:.2f} -> {best[1] / 1000.0:.3f} kHz")
+        return best[1] / 1000.0
 
     def _motion(self, khz):
         self.cursor_lbl.configure(text=f"{khz:,.2f} kHz".replace(",", " "))
@@ -1397,15 +1849,58 @@ class App(tk.Tk):
         self.sort = (col, not rev if key == col else (col in ("utc", "age", "snr", "qual", "wpm")))
         self._refresh_spots()
 
+    def _call_label(self, c):
+        """Nominativo da mostrare sul panadapter e colore, in base a quante volte e' stato decodificato:
+        in banda radioamatoriale: verde se >=2 volte e nel master, oppure >=3 volte non nel master;
+        bianco se >=2 volte non nel master. Fuori dalle bande radioamatoriali: verde se >=3 volte."""
+        calls = c.get("calls") or {}
+        if not calls:
+            return None
+        call, n = max(calls.items(), key=lambda kv: kv[1])
+        cfg, m = self.cfg, self.master_db
+        fk = c["freq"] / 1000.0
+        ham = any(lo <= fk <= hi for lo, hi in HAM_BANDS_KHZ)      # bande radioamatoriali (IARU), non solo CW/digitale
+        known = bool(m is not None and m.count and call in m)
+        if ham:
+            if known:
+                return (call, True) if n >= 2 else None
+            if n >= 3:
+                return (call, True)
+            return (call, False) if n >= 2 else None
+        return (call, True) if n >= 3 else None
+
+    def _entity_cell(self, s):
+        e = s.get("entity") or ""
+        f = flag_of(e)
+        return f"{f} {e}" if f and e else e
+
+    def _bearing_of(self, s):
+        """Azimut (gradi) dal tuo locatore verso il paese del nominativo; None se non calcolabile."""
+        from .geo import grid_to_latlon, bearing
+        ent = s.get("entity") or ""
+        home = grid_to_latlon(getattr(self.cfg, "my_grid", ""))
+        if not ent or home is None:
+            return None
+        pos = self.dxcc.latlon(ent)
+        if pos is None or (abs(pos[0] - home[0]) < 0.05 and abs(pos[1] - home[1]) < 0.05):
+            return None
+        return bearing(home, pos)
+
     def _spot_values(self, s, now):
+        b = self._bearing_of(s)
         return (time.strftime("%H:%M", time.gmtime(s["time"])), fmt_age(now - s.get("heard", s["time"])), s["call"],
-                f"{s['freq_khz']:.1f}", s.get("band") or "", s.get("entity") or "",
-                STATUS_LABEL.get(s.get("status", ""), ""), s["snr"], s.get("quality", ""), s.get("mode", "CW"), s["wpm"])
+                f"{s['freq_khz']:.1f}", s.get("mode", "CW"), s.get("band") or "", self._entity_cell(s),
+                "" if b is None else f"{b}°", STATUS_LABEL.get(s.get("status", ""), ""), s["snr"],
+                s.get("quality", ""), s["wpm"])
 
     def _refresh_spots(self):
         tv, now = self.spot_tv, time.time()
         key, rev = self.sort
         rows = [s for s in self.spots_all if self._passes(s)]
+        if key == "dir":
+            for s in rows:
+                b = self._bearing_of(s)
+                s["_dir"] = 999 if b is None else b
         rows.sort(key=SORT_KEYS[key], reverse=rev)
         tv.delete(*tv.get_children())
         self.iid_spot = {}
@@ -1460,16 +1955,90 @@ class App(tk.Tk):
             except ValueError:
                 pass
 
+    def dec_style_dialog(self, win=None):
+        """Aspetto delle finestre di decodifica: carattere, dimensione, colore del testo e dello sfondo."""
+        old = getattr(self, "_dec_dlg", None)
+        if old is not None and old.winfo_exists():
+            old.lift()
+            return
+        d = tk.Toplevel(self)
+        self._dec_dlg = d
+        d.title("Aspetto finestre di decodifica")
+        d.resizable(False, False)
+        d.transient(self)
+        c = self.cfg
+        fr = ttk.Frame(d, padding=12)
+        fr.pack(fill="both", expand=True)
+        fams = sorted({f for f in tkfont.families() if not f.startswith("@")})
+        mono = [f for f in ("Consolas", "Courier New", "Lucida Console", "DejaVu Sans Mono", "Menlo", "Monaco")
+                if f in fams]
+        v_font, v_size = tk.StringVar(value=c.dec_font), tk.IntVar(value=int(c.dec_size))
+        ttk.Label(fr, text="Carattere").grid(row=0, column=0, sticky="w", pady=4)
+        cb = ttk.Combobox(fr, textvariable=v_font, values=mono + [f for f in fams if f not in mono], width=26)
+        cb.grid(row=0, column=1, columnspan=2, sticky="w", padx=6)
+        ttk.Label(fr, text="Dimensione").grid(row=1, column=0, sticky="w", pady=4)
+        sp = ttk.Spinbox(fr, from_=7, to=48, textvariable=v_size, width=6)
+        sp.grid(row=1, column=1, sticky="w", padx=6)
+        sw = {}
+
+        def pick(key, title):
+            r = colorchooser.askcolor(color=getattr(c, key), title=title, parent=d)
+            if r and r[1]:
+                setattr(c, key, r[1])
+                sw[key].configure(bg=r[1])
+                apply()
+
+        for i, (key, lbl) in enumerate((("dec_fg", "Colore del testo"), ("dec_bg", "Colore dello sfondo"))):
+            ttk.Label(fr, text=lbl).grid(row=2 + i, column=0, sticky="w", pady=4)
+            b = tk.Button(fr, text="      ", bg=getattr(c, key), relief="solid", bd=1,
+                          command=lambda k=key, t=lbl: pick(k, t))
+            b.grid(row=2 + i, column=1, sticky="w", padx=6)
+            sw[key] = b
+
+        def apply(*_):
+            try:
+                c.dec_font = v_font.get() or "Consolas"
+                c.dec_size = max(7, min(48, int(v_size.get())))
+            except (tk.TclError, ValueError):
+                return
+            for w in self.decoders:
+                if w.alive:
+                    w.apply_style()
+            c.save()
+
+        def reset():
+            c.dec_font, c.dec_size, c.dec_fg, c.dec_bg = "Consolas", 13, "#ffffff", "#000000"
+            v_font.set(c.dec_font)
+            v_size.set(c.dec_size)
+            for k in sw:
+                sw[k].configure(bg=getattr(c, k))
+            apply()
+
+        cb.bind("<<ComboboxSelected>>", apply)
+        cb.bind("<Return>", apply)
+        sp.bind("<Return>", apply)
+        sp.configure(command=apply)
+        v_size.trace_add("write", lambda *a: apply())
+        ttk.Button(fr, text="Predefiniti", command=reset).grid(row=4, column=0, pady=(10, 0), sticky="w")
+        ttk.Button(fr, text="Chiudi", command=d.destroy).grid(row=4, column=2, pady=(10, 0), sticky="e")
+
     # ------------------------------------------- finestre di decodifica flottanti
     def open_decoder_at(self, freq_hz):
         snap = self._snap
-        if not snap or not snap["channels"]:
-            self._log("Finestra di decodifica: nessun segnale CW attivo")
-            return
-        ch = min(snap["channels"], key=lambda c: abs(c["freq"] - freq_hz))
-        if abs(ch["freq"] - freq_hz) > 400.0:
-            self._log(f"Finestra di decodifica: nessun segnale entro 400 Hz da {freq_hz / 1000:.2f} kHz")
-            return
+        ch = None
+        if snap and snap["channels"]:
+            ch = min(snap["channels"], key=lambda c: abs(c["freq"] - freq_hz))
+            if abs(ch["freq"] - freq_hz) > 400.0:
+                ch = None
+        if ch is None:                    # nessun segnale rilevato: la finestra si apre comunque, a quella frequenza
+            r = self.ctl.add_manual_channel(freq_hz) if hasattr(self.ctl, "add_manual_channel") else None
+            if r is None:
+                self._log("Finestra di decodifica: non disponibile a questa frequenza")
+                return
+            ch = dict(id=r[0], freq=r[1], rawn=0, raw="", mode="CW", call="", wpm=0.0, snr=0.0, good=0.0)
+        else:
+            if hasattr(self.ctl, "add_manual_channel"):                    # il canale resta aperto finche' c'e' la finestra
+                self.ctl.add_manual_channel(ch["freq"])
         for w in self.decoders:
             if w.alive and w.chan_id == ch["id"]:
                 w.lift()
@@ -1603,6 +2172,8 @@ class App(tk.Tk):
                     self._log(val)
                 elif kind == "spot":
                     self._add_spot(val)
+                elif kind == "wide":
+                    self._wide_item(val)
                 elif kind == "rbn":
                     self.rbn_all.insert(0, val)
                     del self.rbn_all[6000:]
@@ -1659,7 +2230,16 @@ class App(tk.Tk):
             snap = eng.snapshot()
             self._snap = snap
             if snap:
-                self.view.update(snap, eng.drain_rows())
+                try:
+                    v = self.ctl.slice_freqs_hz()
+                    self.view.vfo_hz = v[0] if v else None
+                    self.view.vfo_band = self.ctl.vfo_band_hz() if hasattr(self.ctl, "vfo_band_hz") else None
+                except Exception:
+                    self.view.vfo_hz = None
+                vsnap, vrows = self.ctl.view_snapshot(snap) if hasattr(self.ctl, "view_snapshot") else (snap, None)
+                rows = eng.drain_rows()
+                self.view.dbm_offset = float(getattr(self.cfg, "dbm_offset", 0.0))
+                self.view.update(vsnap, rows if vrows is None else vrows)
                 self._fill_channels(snap)
                 self.range_lbl.configure(
                     text=describe_ranges(snap["ranges"] or []) if snap["ranges"] is not None else "tutto")
@@ -1684,9 +2264,9 @@ class App(tk.Tk):
         tv = self.ch_tv
         tv.delete(*tv.get_children())
         for c in sorted(snap["channels"], key=lambda c: c["freq"]):
-            tv.insert("", "end", values=(f"{c['freq'] / 1000:.2f}", c["call"], c.get("mode", "CW"), f"{c['snr']:.0f}",
+            tv.insert("", "end", values=(f"{c['freq'] / 1000:.2f}", c["call"], c.get("mode", "CW"), f"{c.get('drift', 0):+.0f}", f"{c['snr']:.0f}",
                                          f"{c['wpm']:.0f}", f"{c['good'] * 100:.0f}%", c["text"].strip()))
 
 
-def main():
-    App().mainloop()
+def main(edition="flex"):
+    App(edition).mainloop()

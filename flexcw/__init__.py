@@ -1,2 +1,2 @@
-__version__ = "1.5.0"
-APP_NAME = "Flex CW Skimmer"
+__version__ = "1.0"
+APP_NAME = "Flex Multimode Decoder"

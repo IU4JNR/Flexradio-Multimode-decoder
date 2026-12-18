@@ -1,12 +1,13 @@
 """Controller: collega radio -> motore DSP -> spot (radio, cluster telnet, GUI)."""
 import threading
 import time
-from .bands import BAND_ORDER, all_ranges, describe_ranges, pan_center_for, band_of, active_plan
+from .bands import BAND_ORDER, all_ranges, describe_ranges, pan_center_for, band_of, active_plan, eff_plan
 from .dxcc import Dxcc
 from .flexapi import FlexRadio, IQReceiver
 from .dsp import SkimmerEngine
 from .logbook import WorkedDB
 from .spots import SpotManager, ClusterServer
+from .wide import WideEngine
 
 BANDS = {b: None for b in BAND_ORDER}      # elenco bande per la GUI
 
@@ -29,6 +30,8 @@ class Controller:
         self.range_note = ""
         self.ranges = []
         self.radio = self.rx = self.engine = self.cluster = None
+        self.wide = None                 # WSPR e Packet HF (thread a parte)
+        self.on_wide = None              # callback(dict) per le voci WSPR / Packet HF (impostata dalla GUI)
         self.pan_id = None
         self.stream_id = None
         self.spots = SpotManager(cfg, self._spot, self.dxcc, self.worked, self._touch, master, self._unspot)
@@ -49,7 +52,7 @@ class Controller:
         radio.connect()
         self.radio = radio
         log(f"Connesso a {ip} (SmartSDR API v{radio.version})")
-        radio.command("client program FlexCWSkimmer")
+        radio.command("client program FlexMultimodeDecoder")
         radio.command("sub pan all")
         radio.command("sub slice all")
         self._wait_pans(3.0)
@@ -73,6 +76,8 @@ class Controller:
         self._pan_logged = center
         self.update_ranges()
         self.engine.start()
+        self.wide = WideEngine(fs, cfg, self._stream_tuning, lambda it: self.on_wide and self.on_wide(it), log)
+        self.wide.start()
         threading.Thread(target=self._poll_pan, args=(radio,), daemon=True).start()
         rx = IQReceiver(self._on_iq, warmup=self.warmup, endian=cfg.iq_endian)
         rx.on_restart = lambda: self.engine and self.engine.flush()
@@ -162,7 +167,7 @@ class Controller:
                      f"{', '.join('0x%X' % k for k in rx.seen)}. Riconnetti per riprovare.")
         else:
             self.log("Diagnostica: NESSUN pacchetto IQ ricevuto. Controlla il firewall di "
-                     "Windows (UDP in ingresso per FlexCWSkimmer.exe), che DAX IQ sia abilitato "
+                     "Windows (UDP in ingresso per FlexMultimodeDecoder.exe), che DAX IQ sia abilitato "
                      "e che PC e radio siano sulla stessa rete.")
 
     def _watchdog_dsp(self):
@@ -196,19 +201,22 @@ class Controller:
                 self.radio.command(f"stream remove 0x{self.stream_id:X}", timeout=2)
             except Exception:
                 pass
-        for o in (self.rx, self.engine, self.cluster, self.radio):
+        for o in (self.rx, self.engine, self.wide, self.cluster, self.radio):
             try:
                 if o:
                     (o.close if o is self.radio else o.stop)()
             except Exception:
                 pass
-        self.radio = self.rx = self.engine = self.cluster = None
+        self.radio = self.rx = self.engine = self.wide = self.cluster = None
         self.stream_id = None
 
     # ------------------------------------------------------------------
     def _on_iq(self, iq):
         if self.engine:
             self.engine.feed(iq)
+        w = self.wide
+        if w:
+            w.feed(iq)
 
     def _on_pan(self, pid, d):
         if pid == self.pan_id and self.engine and "center" in d:
@@ -259,6 +267,58 @@ class Controller:
                 act.append(f)
         return act or allf
 
+    def _active_slice(self):
+        """(indice, dati) dello slice attivo (o del primo) sul nostro panadapter, oppure None."""
+        if not self.radio:
+            return None
+        cands = [(i, d) for i, d in self.radio.slices.items()
+                 if d.get("in_use") != "0" and "RF_frequency" in d and (not self.pan_id or d.get("pan") in (None, self.pan_id))]
+        if not cands:
+            return None
+        cands.sort(key=lambda x: x[1].get("active") != "1")
+        return cands[0]
+
+    def _vfo_hz(self):
+        a = self._active_slice()
+        try:
+            return float(a[1]["RF_frequency"]) * 1e6 if a else None
+        except (KeyError, ValueError):
+            return None
+
+    def _stream_tuning(self):
+        """(centro IQ, frequenza dello slice attivo) in Hz per i decoder WSPR / Packet HF."""
+        eng = self.engine
+        if not eng:
+            return None, None
+        return getattr(eng, "center_pending", eng.center), self._vfo_hz()
+
+    def vfo_band_hz(self):
+        """(f_basso, f_alto) in Hz del filtro dello slice attivo, o None."""
+        a = self._active_slice()
+        if not a:
+            return None
+        d = a[1]
+        try:
+            vfo = float(d["RF_frequency"]) * 1e6
+            lo, hi = float(d.get("filter_lo", 0)), float(d.get("filter_hi", 0))
+        except (KeyError, ValueError):
+            return None
+        if hi <= lo:
+            return None
+        return vfo + lo, vfo + hi
+
+    def view_snapshot(self, esnap):
+        return esnap, None
+
+    def add_manual_channel(self, freq_hz):
+        eng = self.engine
+        return eng.add_manual(freq_hz) if eng else None
+
+    def unpin_channel(self, cid):
+        eng = self.engine
+        if eng:
+            eng.unpin(cid)
+
     def update_ranges(self):
         """Ricalcola le finestre di decodifica (sempre dentro il bandplan) e le applica al motore."""
         eng = self.engine
@@ -273,7 +333,7 @@ class Controller:
         eng.center_pending = center
         eng.set_center(center, cw, dig)
         self.ranges, self.range_note = ranges, note
-        if changed:
+        if changed and not (not cw and not dig and center >= 30e6):      # da 30 MHz in su niente messaggio
             txt = "CW " + describe_ranges(cw)
             if dig:
                 txt += " | RTTY/PSK " + describe_ranges(dig)
@@ -293,6 +353,7 @@ class Controller:
         for kind in ("pan", "panafall"):
             st, _ = self._cmd(f"display {kind} set {self.pan_id} center={center / 1e6:.6f} bandwidth={bw:.6f}")
             if st == 0:
+                self.cfg.wide_band = "GEN HF" if name == "GEN HF" else ""
                 # la radio ha accettato: segui subito il nuovo centro (lo stato successivo lo confermera' o correggera')
                 self._pan_hold = (center, time.time() + 2.0)
                 self._pan_logged = center
@@ -301,7 +362,53 @@ class Controller:
                     self.update_ranges()
                 if self.cfg.band_moves_slice:
                     self._slice_to_band(name)
+                    self._slice_mode("USB" if name == "GEN HF" else "CW")      # bande radioamatoriali -> CW, GEN HF -> USB
                 return
+
+    def _slice_mode(self, mode):
+        a = self._active_slice()
+        if a:
+            self._cmd(f"slice set {a[0]} mode={mode}")
+
+    def _preset_hf(self, hz, mode, label):
+        """Centra il panadapter sulla frequenza e porta lo slice attivo (hz, modo)."""
+        if not self.connected:
+            return False
+        bw = self.cfg.rate / 1e6
+        for kind in ("pan", "panafall"):
+            st, _ = self._cmd(f"display {kind} set {self.pan_id} center={hz / 1e6:.6f} bandwidth={bw:.6f}")
+            if st == 0:
+                self._pan_hold = (float(hz), time.time() + 2.0)
+                self._pan_logged = float(hz)
+                if self.engine:
+                    self.engine.center_pending = float(hz)
+                    self.update_ranges()
+                break
+        a = self._active_slice()
+        if a is None:
+            self.log(f"{label}: nessuno slice da sintonizzare (apri uno slice in SmartSDR)")
+            return False
+        self._cmd(f"slice tune {a[0]} {hz / 1e6:.6f}")
+        self._cmd(f"slice set {a[0]} mode={mode}")
+        self.log(f"{label}: slice {a[0]} su {hz / 1e6:.4f} MHz {mode}")
+        return True
+
+    def preset_wspr(self, dial_hz):
+        """WSPR: pan e slice sul dial, USB; i segnali stanno 1400-1600 Hz sopra."""
+        hz = int(dial_hz)
+        self.cfg.wspr_dial = float(hz)
+        self.cfg.wide_band = ""
+        self.last_freq["WSPR"] = hz / 1000.0
+        ok = self._preset_hf(hz, "USB", "WSPR")
+        if ok:
+            self.log("WSPR: la decodifica parte al minuto pari successivo")
+        return ok
+
+    def preset_navtex(self, khz):
+        """NAVTEX / SITOR-B: GEN HF (nessun limite di bandplan), slice in USB sulla frequenza."""
+        self.cfg.wide_band = "GEN HF"
+        self.last_freq["GEN HF"] = khz
+        return self._preset_hf(int(round(khz * 1000.0)), "USB", f"NAVTEX {khz:g} kHz")
 
     def _slice_to_band(self, name):
         """Cambiando banda sposta anche lo slice attivo: ultima frequenza usata su quella banda,
@@ -318,7 +425,8 @@ class Controller:
         from .bands import in_plan
         if not self.connected:
             return False
-        if not (in_plan(freq_khz, self.cfg.bandplan) or in_plan(freq_khz, self.cfg.bandplan_dig)):
+        if not (in_plan(freq_khz, eff_plan(self.cfg, self.cfg.bandplan))
+                or in_plan(freq_khz, eff_plan(self.cfg, self.cfg.bandplan_dig))):
             self.log(f"Sintonia rifiutata: {freq_khz:.1f} kHz e' fuori dal bandplan")
             return False
         cands = [(i, d) for i, d in self.radio.slices.items()
@@ -328,7 +436,7 @@ class Controller:
             return False
         cands.sort(key=lambda x: x[1].get("active") != "1")      # prima lo slice attivo
         idx = cands[0][0]
-        b = band_of(freq_khz, self.cfg.bandplan) or band_of(freq_khz, self.cfg.bandplan_dig)
+        b = band_of(freq_khz, eff_plan(self.cfg, self.cfg.bandplan)) or band_of(freq_khz, eff_plan(self.cfg, self.cfg.bandplan_dig))
         if b:
             self.last_freq[b] = freq_khz
         st, _ = self._cmd(f"slice tune {idx} {freq_khz / 1000.0:.6f}")
@@ -383,7 +491,7 @@ class Controller:
             try:
                 sp["_ev"] = self.radio.send(
                     f"spot add rx_freq={sp['freq_khz']/1000:.6f} callsign={sp['call']} mode={_flex_mode(sp.get('mode', 'CW'))} "
-                    f"source=FlexCWSkimmer spotter_callsign={f(self.cfg.my_call)} "
+                    f"source=FlexMultimodeDecoder spotter_callsign={f(self.cfg.my_call)} "
                     f"comment={f('%d dB %d %s' % (sp['snr'], sp['wpm'], 'WPM' if sp.get('mode', 'CW') == 'CW' else 'Bd'))} "
                     f"timestamp={int(sp['heard'])} lifetime_seconds={life}")
             except Exception as e:

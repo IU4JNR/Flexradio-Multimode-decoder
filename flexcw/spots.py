@@ -4,7 +4,7 @@ import socket
 import threading
 import time
 
-from .bands import band_of
+from .bands import band_of, eff_plan
 from .logbook import WorkedDB
 from .master import similar
 
@@ -34,6 +34,11 @@ class SpotManager:
         w = word.strip(".,?=")
         if len(w) < 4 or not CALL_RE.match(w):
             return
+        hits = getattr(ch, "call_hits", None)
+        if hits is not None:                                      # conteggio delle decodifiche (anche fuori bandplan)
+            hits[w] = hits.get(w, 0) + 1
+            if len(hits) > 12:
+                hits.pop(min(hits, key=hits.get))
         ctx = any(x in CONTEXT for x in ch.words[-4:-1])
         if any(x in ("CQ", "TEST", "QRZ") for x in ch.words[-4:-1]):
             ch.cq_calls = getattr(ch, "cq_calls", set()) | {w}      # chi chiama CQ/TEST/QRZ
@@ -54,7 +59,7 @@ class SpotManager:
         fk = ch.freq / 1000.0
         mode = getattr(ch, "mode_label", "CW")
         kind = "CW" if getattr(ch, "mode", "CW") == "CW" else "DIG"
-        band = band_of(fk, cfg.bandplan if kind == "CW" else cfg.bandplan_dig)
+        band = band_of(fk, eff_plan(cfg, cfg.bandplan if kind == "CW" else cfg.bandplan_dig))
         if band is None:
             self._rej("fuori bandplan")      # mai spot fuori dal bandplan
             return
@@ -97,14 +102,14 @@ class SpotManager:
 
     # ------------------------------------------------------------ verifica call
     def _score(self, call):
+        """(presente nel master, ripetizioni): il master decide per primo, poi vince il piu' ripetuto."""
         e = self.cands[call]
-        bonus = 3 if (self.master is not None and self.master.count and self.cfg.use_master
-                      and call in self.master) else 0
-        return e["count"] + bonus
+        known = bool(self.master is not None and self.master.count and self.cfg.use_master and call in self.master)
+        return (1 if known else 0, e["count"])
 
     def _verify(self, w, fk, now):
         """Tra call simili sulla stessa frequenza resta quello decodificato piu' volte (o presente nel
-        master); lo spot dell'altro viene ritirato. Ritorna False se w perde."""
+        master, che ha la precedenza); lo spot dell'altro viene ritirato. Ritorna False se w perde."""
         for c in [c for c, e in self.cands.items() if now - e["last"] > 600]:
             del self.cands[c]
         e = self.cands.get(w)
@@ -169,7 +174,7 @@ class ClusterServer:
 
     def _client(self, c):
         try:
-            c.sendall(b"Flex CW Skimmer cluster\r\nlogin: ")
+            c.sendall(b"Flex Multimode Decoder cluster\r\nlogin: ")
             f = c.makefile("rb")
             call = f.readline().decode(errors="ignore").strip() or "USER"
             c.sendall(f"Hello {call}, benvenuto.\r\n{self.mycall} de FLEXCW >\r\n".encode())

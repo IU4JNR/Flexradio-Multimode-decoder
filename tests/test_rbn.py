@@ -1,8 +1,11 @@
 """Test RBN: parsing, continenti (chi spotta / chi e' spottato), filtri, client con finto server telnet."""
+import os
 import socket
+import sys
 import threading
 import time
 
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from flexcw.config import Config
 from flexcw.dxcc import Dxcc
 from flexcw.rbn import RbnClient, parse_line, parse_conts, passes

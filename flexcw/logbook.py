@@ -140,8 +140,8 @@ def _adif_field(name, value):
 
 
 def export_adif(spots, path, my_call=""):
-    lines = [f"Spot CW esportati da Flex CW Skimmer {__version__}",
-             _adif_field("ADIF_VER", "3.1.4") + _adif_field("PROGRAMID", "FlexCWSkimmer")
+    lines = [f"Spot CW esportati da Flex Multimode Decoder {__version__}",
+             _adif_field("ADIF_VER", "3.1.4") + _adif_field("PROGRAMID", "FlexMultimodeDecoder")
              + _adif_field("PROGRAMVERSION", __version__) + "<EOH>"]
     for s in spots:
         t = time.gmtime(s["time"])

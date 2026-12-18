@@ -132,7 +132,9 @@ def _cfg(**kw):
     c = Config()
     c.min_spot_snr = 3.0
     c.spot_to_radio = False
-    c.mode_cw = False
+    c.mode_auto = False                               # i test scelgono i modi (dalla 1.9 l'auto e' attivo di default)
+    for k in ("cw", "rtty", "psk31", "psk63", "amtor", "pactor", "acars", "rds"):
+        setattr(c, "mode_" + k, False)               # i test scelgono i modi (di default sono tutti attivi)
     for k, v in kw.items():
         setattr(c, k, v)
     return c
@@ -185,6 +187,11 @@ def test_config_and_ranges_and_adif():
     from flexcw.bands import all_ranges, active_plan, DEFAULT_DIGITAL_PLAN
     from flexcw.logbook import export_adif
     c = Config()
+    assert all(getattr(c, "mode_" + k) for k in ("cw", "rtty", "psk31", "psk63", "amtor", "pactor"))
+    for k in ("rtty", "psk31", "psk63", "amtor", "pactor", "acars", "rds", "vdl2", "packet"):      # dalla 1.2.1 sono tutti attivi
+        setattr(c, "mode_" + k, False)
+    assert c.mode_auto, "dalla 1.9 il riconoscimento automatico e' attivo di default"
+    c.mode_auto = False
     assert c.mode_cw and not c.mode_rtty and c.bandplan_dig["20m"] == [14070.0, 14099.0]
     cw, dig, _ = all_ranges(c, 14_050_000, 192000)
     assert cw and not dig                       # solo CW di default
@@ -195,6 +202,7 @@ def test_config_and_ranges_and_adif():
     c.mode_cw = False
     assert active_plan(c) is c.bandplan_dig
     c.mode_rtty = False
+    c.mode_hfpacket = c.mode_wspr = False
     c.sanitize()
     assert c.mode_cw                                           # almeno un modo resta attivo
     c.bandplan_dig = {"20m": [14100, 14090]}

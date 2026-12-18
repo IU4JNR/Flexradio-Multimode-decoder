@@ -135,7 +135,7 @@ class MasterDB:
         d = dest
         for u in urls:
             try:
-                req = urllib.request.Request(u, headers={"User-Agent": "FlexCWSkimmer"})
+                req = urllib.request.Request(u, headers={"User-Agent": "FlexMultimodeDecoder"})
                 with urllib.request.urlopen(req, timeout=timeout) as r:
                     data = r.read()
                 MasterDB().load_bytes(data)                 # verifica che sia leggibile
