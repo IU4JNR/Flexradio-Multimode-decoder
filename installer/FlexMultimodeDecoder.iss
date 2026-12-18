@@ -2,7 +2,7 @@
 ; Compilare DOPO aver eseguito PyInstaller: richiede dist\FlexMultimodeDecoder\
 
 #define MyAppName "Flex Multimode Decoder"
-#define MyAppVersion "1.0"
+#define MyAppVersion "1.0 beta"
 #define MyAppExe "FlexMultimodeDecoder.exe"
 
 [Setup]
@@ -14,7 +14,7 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
-OutputBaseFilename=FlexMultimodeDecoder-Setup-{#MyAppVersion}
+OutputBaseFilename=Flex MM Dec v. 1.0 beta
 Compression=lzma2/max
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
