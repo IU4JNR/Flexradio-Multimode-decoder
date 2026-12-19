@@ -883,6 +883,7 @@ class SettingsDialog(tk.Toplevel):
             self._check(f, 11, "VDL Mode 2 (VHF aeronautico, D8PSK 31.5 kbit/s, 136.975 MHz)", "mode_vdl2")
             self._check(f, 12, "RDS sulla Wide FM (87.5-108 MHz)", "mode_rds")
             self._check(f, 13, "Packet AX.25 / APRS 1200 baud (da 30 MHz in su, es. 144.800 MHz)", "mode_packet")
+        self._check(f, 14, "HFDL (ACARS in HF, un canale alla volta: usa il menu HFDL della barra)", "mode_hfdl")
         ttk.Label(f, text="Baud RTTY").grid(row=17, column=0, sticky="w", pady=(6, 0))
         self.baud_v = tk.StringVar(value=self.cfg.rtty_baud)
         ttk.Combobox(f, textvariable=self.baud_v, state="readonly", width=8,
@@ -1306,6 +1307,17 @@ class App(tk.Tk):
         ttk.Label(bar2, text="Marittimo").pack(side="left", padx=(14, 4))
         self.mar_cb.pack(side="left", padx=(0, 1))
         self.mar_cb.bind("<<ComboboxSelected>>", lambda e: self._navtex_pick(self.mar_var.get()))
+        ttk.Label(bar2, text="HFDL").pack(side="left", padx=(14, 4))
+        self.hfdl_btn = ttk.Menubutton(bar2, text="Scegli banda", width=14)
+        self.hfdl_menu = tk.Menu(self.hfdl_btn, tearoff=0, bg=PANEL2, fg=FG)
+        from .hfdl import HFDL_FREQS
+        for band, freqs in HFDL_FREQS.items():
+            sub = tk.Menu(self.hfdl_menu, tearoff=0, bg=PANEL2, fg=FG)
+            for f in freqs:
+                sub.add_command(label=f"{f / 1000:.3f} MHz", command=lambda k=f: self._hfdl_pick(float(k)))
+            self.hfdl_menu.add_cascade(label=f"{band} ({len(freqs)})", menu=sub)
+        self.hfdl_btn["menu"] = self.hfdl_menu
+        self.hfdl_btn.pack(side="left", padx=(0, 1))
         self._lbl_decode = ttk.Label(bar, text="Decodifica")
         self._lbl_decode.pack(side="left", padx=(8, 3))
         self.mode_var = tk.StringVar(value=MODE_LABELS[self.cfg.decode_mode])
@@ -1440,7 +1452,8 @@ class App(tk.Tk):
         self.footer.pack(fill="x")
 
     # ------------------------------------------------------------ PACKET HF
-    WIDE_HINT_HF = "Packet AX.25 a 300 baud (AFSK 1600/1800 Hz, USB): sintonizza lo slice sulla frequenza, es. 14.103 MHz."
+    WIDE_HINT_HF = ("Packet AX.25 a 300 baud (AFSK 1600/1800 Hz, USB): sintonizza lo slice sulla frequenza, es. 14.103 MHz. "
+                    "HFDL: scegli il canale con il menu HFDL della barra.")
     WIDE_HINT_SDRC = ("Pulsanti ACARS, VDL2, RDS e V/U/SHF (Packet): portano SDRconnect sulla frequenza e sul modo giusti. "
                       "Sintonizza il cursore sul canale da decodificare. Packet HF 300 baud: USB sul VFO.")
 
@@ -1464,6 +1477,7 @@ class App(tk.Tk):
         tv.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         tv.tag_configure("PktHF", foreground="#e0b0ff")
+        tv.tag_configure("HFDL", foreground="#7fd6ff")
         tv.tag_configure("RDS", foreground="#ffd479")
         tv.tag_configure("VDL2", foreground="#8fe3a2")
         tv.tag_configure("Packet", foreground="#c9a7ff")
@@ -1839,7 +1853,7 @@ class App(tk.Tk):
             self.mv[key] = v
             m.add_checkbutton(label=label, variable=v, command=self._modes_changed)
         m.add_separator()
-        extra = [("mode_wspr", "WSPR (usa il menu WSPR della barra)")]
+        extra = [("mode_wspr", "WSPR (usa il menu WSPR della barra)"), ("mode_hfdl", "HFDL (usa il menu HFDL della barra)")]
         if self.cfg.client == "sdrconnect":
             extra = [("mode_acars", "ACARS (VHF aeronautico)"), ("mode_vdl2", "VDL Mode 2 (136.975 MHz)"),
                      ("mode_rds", "RDS (Wide FM)"), ("mode_packet", "Packet (AX.25 / APRS, da 30 MHz)")] + extra
@@ -1866,7 +1880,7 @@ class App(tk.Tk):
         for k, v in self.mv.items():
             setattr(c, k, bool(v.get()))
         if not (c.mode_cw or c.mode_rtty or c.mode_psk31 or c.mode_psk63 or c.mode_amtor or c.mode_pactor
-                or c.mode_auto or c.mode_acars or c.mode_rds or c.mode_vdl2 or c.mode_packet or c.mode_wspr or c.mode_hfpacket):
+                or c.mode_auto or c.mode_acars or c.mode_rds or c.mode_vdl2 or c.mode_packet or c.mode_wspr or c.mode_hfdl or c.mode_hfpacket):
             c.mode_cw = True
             self.mv["mode_cw"].set(True)
         c.rtty_baud, c.rtty_reverse = self.baud_var.get(), bool(self.rev_var.get())
@@ -1919,7 +1933,7 @@ class App(tk.Tk):
         self._update_band_buttons()
 
     HF_MODES = ("mode_cw", "mode_rtty", "mode_pactor", "mode_amtor", "mode_psk31", "mode_psk63", "mode_hfpacket")
-    ALL_MODES = HF_MODES + VHF_KEYS + ("mode_wspr",)
+    ALL_MODES = HF_MODES + VHF_KEYS + ("mode_wspr", "mode_hfdl")
 
     def _set_modes(self, on_keys, auto=False):
         """Abilita esattamente i modi indicati (gli altri vengono disattivati) e aggiorna menu Modi e motore.
@@ -1986,6 +2000,8 @@ class App(tk.Tk):
         self._cur_band = cur
         if not self.cfg.mode_wspr and self.wspr_var.get() != "Scegli banda":
             self.wspr_var.set("Scegli banda")
+        if not self.cfg.mode_hfdl and self.hfdl_btn.cget("text") != "Scegli banda":
+            self.hfdl_btn.configure(text="Scegli banda")
         if self.mar_var.get() != "Scegli frequenza" and not (self.cfg.wide_band == "GEN HF" and self.cfg.mode_amtor
                                                       and not self.cfg.mode_cw):
             self.mar_var.set("Scegli frequenza")
@@ -2006,6 +2022,23 @@ class App(tk.Tk):
         else:
             self._log(f"NAVTEX {khz:g} kHz selezionato; la sintonia avviene alla connessione")
         self._update_band_buttons()
+
+    def _hfdl_pick(self, khz):
+        """Menu HFDL: un canale alla volta, sulla frequenza assegnata (USB); attiva solo il decoder HFDL."""
+        self._sel = None
+        self.hfdl_btn.configure(text=f"{khz:g} kHz")
+        self._set_modes(("mode_hfdl",))
+        self.cfg.wide_band = "GEN HF"
+        self.cfg.save()
+        if self.ctl.connected:
+            threading.Thread(target=self.ctl.preset_hfdl, args=(khz,), daemon=True).start()
+        else:
+            self._log(f"HFDL {khz:g} kHz selezionato; la sintonia avviene alla connessione")
+        self._update_band_buttons()
+        try:
+            self.nb.select(self._wide_tab)
+        except Exception:
+            pass
 
     def _wspr_pick(self, label):
         """Menu WSPR: porta lo slice sul dial della banda scelta (USB) e attiva solo la decodifica WSPR."""

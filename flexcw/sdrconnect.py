@@ -630,6 +630,25 @@ class SdrConnectController(Controller):
                  f"la decodifica parte al minuto pari successivo")
         return True
 
+    def preset_hfdl(self, khz):
+        """HFDL: VFO e centro sulla frequenza assegnata, USB, GEN HF (la portante HFDL sta 1440 Hz sopra)."""
+        if not self.connected:
+            return False
+        hz = int(round(khz * 1000.0))
+        self.cfg.wide_band = "GEN HF"
+        self.last_freq["GEN HF"] = khz
+        self._set_rate(self.HAM_RATE)
+        self._set("device_center_frequency", hz)
+        self.props["device_center_frequency"] = str(hz)
+        self._set("demodulator", "USB")
+        self.props["demodulator"] = "USB"
+        self._set("device_vfo_frequency", hz)
+        self.props["device_vfo_frequency"] = str(hz)
+        self._pan_logged = float(hz)
+        self._sync_center()
+        self.log(f"HFDL: {khz:g} kHz USB, banda IQ {self.HAM_RATE / 1e3:g} kS/s")
+        return True
+
     def preset_navtex(self, khz):
         """NAVTEX / SITOR-B: VFO e centro sulla frequenza, USB, GEN HF (decodifica senza limiti di bandplan)."""
         if not self.connected:

@@ -1,0 +1,131 @@
+"""Test HFDL con segnali SINTETICI (trasmettitore di prova): nessun segnale reale."""
+import sys, os, time
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
+import numpy as np
+from flexcw import hfdl as H
+import hfdl_synth as S
+
+
+def test_interleaver_bijective():
+    for m in range(8):
+        p = H.interleaver_perm(m)
+        assert len(set(p.tolist())) == len(p), m
+
+
+def test_fec_roundtrip():
+    pdu = S.mpdu_down([S.lpdu_data(S.acars_block())])
+    for m1 in range(8):
+        tx = H.encode_user_data(pdu, m1)
+        soft = np.where(tx == 1, 255, 0).astype(np.uint8)
+        out = H.decode_user_data(soft, m1)
+        assert out[:len(pdu)] == pdu, m1
+        rng = np.random.default_rng(m1)                               # bit morbidi con errori
+        noisy = np.clip(soft.astype(int) + rng.integers(-110, 110, len(soft)), 0, 255)
+        flip = rng.random(len(soft)) < 0.02
+        noisy[flip] = 255 - noisy[flip]
+        out = H.decode_user_data(noisy.astype(np.uint8), m1)
+        assert out[:len(pdu)] == pdu, ("rumore", m1)
+    print("  FEC+interleaver 8 modi OK")
+
+
+def test_pdu_parse():
+    ac = S.acars_block(text="HELLO HFDL")
+    d = H.describe_pdu(S.mpdu_down([S.lpdu_data(ac)]), 8942.0, {})
+    assert d["ok"] and "ACARS N123AB label H1" in d["text"] and "HELLO HFDL" in d["text"] and "Shannon" in d["who"], d
+    bad = bytearray(S.mpdu_down([S.lpdu_data(ac)]))
+    bad[1] ^= 1
+    assert not H.describe_pdu(bytes(bad), 0, {})["ok"]
+    d = H.describe_pdu(S.spdu(), 0, {})
+    assert d["ok"] and d["kind"] == "SPDU" and "1234" in d["text"], d
+    assert H.crc16_fcs(b"123456789") == 0x906E                         # CRC-16/X.25
+    print("  parse OK")
+
+
+def run_ota(m1, snr, **kw):
+    got = []
+    ch = H.HfdlChannel(54000.0, kw.pop("off", -3000.0), got.append)
+    rng = np.random.default_rng(5)
+    pdu = S.mpdu_down([S.lpdu_data(S.acars_block(text=f"TEST M1={m1}"))])
+    iq = S.to_iq(S.frame_symbols(pdu, m1, rng), 54000.0, off_hz=ch.off, snr_db=snr, **kw)
+    for i in range(0, len(iq), 4096):
+        ch.feed(iq[i:i + 4096])
+    return got, ch
+
+
+def test_ota():
+    cases = [(0, 12, dict(f_err=20.0)), (1, 12, dict(f_err=-35.0)), (2, 15, dict(f_err=10.0)),
+             (3, 22, dict(f_err=-15.0)), (4, 12, dict(f_err=25.0)), (7, 24, dict(f_err=5.0))]
+    for m1, snr, kw in cases:
+        t = time.time()
+        got, ch = run_ota(m1, snr, **kw)
+        ok = [g for g in got if g["ok"] and f"M1={m1}" in g["text"]]
+        print(f"  m1={m1} {H.BIT_RATES[m1 & 3]} bps SNR {snr} dB: {len(ok)} frame ok, stats {ch.stats} ({time.time() - t:.1f}s)")
+        assert ok, (m1, ch.stats)
+        assert ok[0]["bps"] == H.BIT_RATES[m1 & 3] and ok[0]["double"] == (m1 >= 4)
+
+
+def test_impairments():
+    got, ch = run_ota(1, 14, f_err=30.0, shift=7, delay_sym=0.8, echo=0.25)
+    assert any(g["ok"] for g in got), ch.stats
+    got, ch = run_ota(2, 18, f_err=-20.0, delay_sym=1.0, echo=0.2, seed=3)
+    assert any(g["ok"] for g in got), ch.stats
+    print("  canale con eco OK")
+
+
+def test_noise_only():
+    ch = H.HfdlChannel(54000.0, -3000.0, lambda d: (_ for _ in ()).throw(AssertionError("falso allarme")))
+    rng = np.random.default_rng(9)
+    for _ in range(40):
+        n = (rng.standard_normal(54000) + 1j * rng.standard_normal(54000)).astype(np.complex64)
+        ch.feed(n)
+    print("  solo rumore: rilevamenti", ch.stats["detect"], "frame", ch.stats["frames"])
+    assert ch.stats["good"] == 0
+
+
+def test_two_frames():
+    got = []
+    ch = H.HfdlChannel(54000.0, -3000.0, got.append)
+    rng = np.random.default_rng(2)
+    p1 = S.mpdu_down([S.lpdu_data(S.acars_block(text="FIRST"))])
+    p2 = S.spdu()
+    a = S.frame_symbols(p1, 1, rng)
+    b = S.frame_symbols(p2, 1, rng)
+    iq = S.to_iq(np.concatenate([a, np.zeros(2000, complex), b]), 54000.0, off_hz=ch.off, snr_db=14, f_err=12.0)
+    for i in range(0, len(iq), 3000):
+        ch.feed(iq[i:i + 3000])
+    kinds = [g["kind"] for g in got if g["ok"]]
+    assert kinds.count("MPDU") == 1 and kinds.count("SPDU") == 1, (kinds, ch.stats)
+    print("  due frame consecutivi OK")
+
+
+def test_wide_engine():
+    """HFDL attraverso il motore dei decoder larghi (come nel programma): mode_hfdl + VFO sulla frequenza assegnata."""
+    from flexcw.wide import WideEngine
+    from flexcw.config import Config
+    cfg = Config()
+    cfg.mode_hfdl = True
+    items, logs = [], []
+    center, vfo = 8_942_000.0 + 1500.0, 8_942_000.0
+    eng = WideEngine(54000.0, cfg, lambda: (center, vfo), items.append, logs.append)
+    rng = np.random.default_rng(7)
+    pdu = S.mpdu_down([S.lpdu_data(S.acars_block(text="VIA WIDE ENGINE"))], dst_gs=7)
+    iq = S.to_iq(S.frame_symbols(pdu, 2, rng), 54000.0, off_hz=vfo - center, snr_db=16, f_err=8.0)
+    for i in range(0, len(iq), 4096):
+        eng.process(iq[i:i + 4096])
+    hf = [i for i in items if i["kind"] == "HFDL"]
+    assert hf and "VIA WIDE ENGINE" in hf[0]["text"] and "Shannon" in hf[0]["id"], (items, logs)
+    assert abs(hf[0]["freq_khz"] - 8942.0) < 1e-6
+    # fuori dalla banda IQ o senza modo HFDL: nessun canale
+    cfg.mode_hfdl = False
+    eng.process(iq[:4096])
+    assert eng.hfdl is None
+    print("  WideEngine HFDL OK:", hf[0]["text"][:70])
+
+
+if __name__ == "__main__":
+    for n, f in list(globals().items()):
+        if n.startswith("test_"):
+            f()
+            print("ok ", n)
+    print("OK")

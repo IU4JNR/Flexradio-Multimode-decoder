@@ -46,10 +46,16 @@ class Resampler:
     def __init__(self, fs_in, fs_out):
         self.step = fs_in / fs_out
         self.pos = 0.0
+        self.skip = 0                      # campioni da scartare al prossimo blocco (rapporto > 2)
         self.buf = np.zeros(0, np.complex128)
 
     def feed(self, x):
-        buf = np.concatenate([self.buf, np.asarray(x, np.complex128)])
+        x = np.asarray(x, np.complex128)
+        if self.skip:
+            cut = min(self.skip, len(x))
+            x = x[cut:]
+            self.skip -= cut
+        buf = np.concatenate([self.buf, x])
         if len(buf) < 2 or self.pos > len(buf) - 1:
             self.buf = buf
             return np.zeros(0, np.complex128)
@@ -60,7 +66,12 @@ class Resampler:
         y = buf[i0] * (1.0 - fr) + buf[i0 + 1] * fr
         newpos = self.pos + self.step * n_out
         drop = int(np.floor(newpos))
-        self.buf, self.pos = buf[drop:], newpos - drop
+        if drop > len(buf):
+            self.skip = drop - len(buf)
+            self.buf = buf[len(buf):]
+        else:
+            self.buf = buf[drop:]
+        self.pos = newpos - drop
         return y
 
 
@@ -500,6 +511,8 @@ class WideEngine:
         self.wspr_key = None
         self.hfp = None
         self.hfp_key = None
+        self.hfdl = None
+        self.hfdl_key = None
 
     def start(self):
         self.running = True
@@ -516,7 +529,7 @@ class WideEngine:
     def feed(self, iq):
         if not (self.cfg.mode_rds or self.cfg.mode_acars or getattr(self.cfg, 'mode_vdl2', False)
                 or getattr(self.cfg, 'mode_packet', False) or getattr(self.cfg, 'mode_wspr', False)
-                or getattr(self.cfg, 'mode_hfpacket', False)):
+                or getattr(self.cfg, 'mode_hfpacket', False) or getattr(self.cfg, 'mode_hfdl', False)):
             return
         try:
             self.q.put_nowait(np.asarray(iq, np.complex64))
@@ -563,6 +576,10 @@ class WideEngine:
             self._hfpacket(x, center, vfo)
         else:
             self.hfp = None
+        if getattr(self.cfg, "mode_hfdl", False):
+            self._hfdl(x, center, vfo)
+        else:
+            self.hfdl = None
         if getattr(self.cfg, "mode_wspr", False):
             self._wspr(x, center, vfo)
         else:
@@ -689,6 +706,29 @@ class WideEngine:
             self.hfp = HfPacketChannel(fs, vfo - center, lambda t, f=vfo: self._pkt_msg(f, t, "PktHF"))
         self.hfp.feed(x)
         self.stats["hfpacket"] = self.hfp.stats["good"]
+
+    def _hfdl(self, x, center, vfo):
+        """HFDL: dial USB = VFO (frequenza assegnata); la portante sta 1440 Hz sopra, segnale di circa 3 kHz."""
+        from .hfdl import HfdlChannel, CARRIER_OFFSET_HZ
+        fs = self.fs
+        if vfo is None or vfo >= 30e6 or abs(vfo + CARRIER_OFFSET_HZ - center) > fs / 2 - 1600.0 or fs < 10800.0:
+            self.hfdl = None
+            return
+        key = (center, round(vfo / 50.0))
+        if self.hfdl is None or self.hfdl_key != key:
+            self.hfdl_key = key
+            self.hfdl = HfdlChannel(fs, vfo - center, lambda d, f=vfo: self._hfdl_msg(f, d), self.log)
+        self.hfdl.feed(x)
+        self.stats["hfdl"] = self.hfdl.stats["good"]
+
+    def _hfdl_msg(self, f, d):
+        key = ("HFDL", f, d["time"], d["who"], d["text"][:40])
+        extra = f"  [{d['bps']} bit/s{' 2 slot' if d.get('double') else ''}"
+        if d.get("snr") is not None:
+            extra += f", SNR {d['snr']:.0f} dB"
+        extra += "]"
+        self.on_item(dict(kind="HFDL", key=key, time=d["time"], freq_khz=f / 1000.0, id=d["who"],
+                          text=f"{d['kind']}: {d['text']}{extra}", ok=True))
 
     def _wspr(self, x, center, vfo):
         """WSPR: dial = VFO (USB); i segnali stanno 1400-1600 Hz sopra, centro audio a 1500 Hz."""

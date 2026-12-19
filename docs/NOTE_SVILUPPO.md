@@ -21,5 +21,8 @@ HTML in `docs/` -> `python tools/make_help.py` rigenera `flexcw/helpdata.py` e `
 ## Versioni
 X.Y = release maggiore, X.Y.n = piccole modifiche. 1.0 = prima versione.
 
+## 1.4
+HFDL (flexcw/hfdl.py, canale singolo): porting concettuale di dumphfdl (GPL-3); front end in wide.py (_hfdl), preset_hfdl nei controller, menu HFDL nella barra. Fix Resampler per rapporti > 2. Test: test_hfdl (sintetico, tests/hfdl_synth.py). Mai provato con segnali reali.
+
 ## 1.3
 SDRconnect (flexcw/sdrconnect.py, wsclient.py, vfoddc.py, audioiq.py) e decoder VHF visibili solo con client "sdrconnect" (Config.sanitize salva/ripristina vhf_saved; gui._apply_client_ui). Test: test_sdrconnect, test_vfo_wide, gui_smoke_sdrconnect.

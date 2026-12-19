@@ -259,6 +259,13 @@ assert app.cfg.mode_amtor and not app.cfg.mode_cw and app.cfg.wide_band == "GEN 
 app._band("20m"); app.update()
 assert app.mar_var.get() == "Scegli frequenza"
 print("NAVTEX GUI OK")
+app._hfdl_pick(11327.0)
+t1 = time.time()
+while time.time() - t1 < 6 and app.ctl.props.get("device_vfo_frequency") != "11327000":
+    app.update(); time.sleep(0.05)
+assert app.ctl.props.get("device_vfo_frequency") == "11327000" and app.ctl.props.get("demodulator") == "USB"
+assert app.cfg.mode_hfdl and app.hfdl_btn.cget("text") == "11327 kHz"
+print("HFDL GUI SDRconnect OK")
 print("tabella Spot DX OK")
 app._toggle(); app.update()
 app.destroy()

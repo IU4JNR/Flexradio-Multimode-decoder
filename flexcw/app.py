@@ -510,6 +510,15 @@ class Controller:
             self.log("WSPR: la decodifica parte al minuto pari successivo")
         return ok
 
+    def preset_hfdl(self, khz):
+        """HFDL: slice sulla frequenza assegnata (USB); la portante HFDL sta 1440 Hz sopra, GEN HF."""
+        self.cfg.wide_band = "GEN HF"
+        self.last_freq["GEN HF"] = khz
+        ok = self._preset_hf(int(round(khz * 1000.0)), "USB", f"HFDL {khz:g} kHz")
+        if ok:
+            self.log("HFDL: un canale alla volta; i frame (circa ogni 32 s) compaiono nella scheda dei decoder")
+        return ok
+
     def preset_navtex(self, khz):
         """NAVTEX / SITOR-B: GEN HF (nessun limite di bandplan), slice in USB sulla frequenza."""
         self.cfg.wide_band = "GEN HF"

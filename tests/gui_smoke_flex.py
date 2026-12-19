@@ -14,7 +14,7 @@ from test_api import FakeRadio
 flexapi.API_PORT = 49950
 fake = FakeRadio(49950, secs=25)
 app = App("flex")
-assert "SDR Multimode Decoder" in app.title() and "1.3" in app.title(), app.title()
+assert "SDR Multimode Decoder" in app.title() and "1.4" in app.title(), app.title()
 assert isinstance(app.ctl, Controller)
 app.cfg.telnet_port = 0
 app.ctl.warmup = 1.0
@@ -62,6 +62,19 @@ assert app._call_label({"freq": 300000.0, "calls": {"ABC": 2}}) == ("ABC", True)
 assert app._call_label({"freq": 300000.0, "calls": {"ABC": 1}}) is None
 assert app._call_label({"freq": 1503000.0, "calls": {"ZZ1ZZ": 3}}) == ("ZZ1ZZ", True)
 print("LF/NDB OK")
+# HFDL: menu di banda; un solo decoder attivo, slice sulla frequenza assegnata in USB
+app._hfdl_pick(8942.0)
+wait(lambda: any(c.startswith("slice tune 0 8.942000") for c in fake.cmds), 4)
+assert any(c.startswith("slice tune 0 8.942000") for c in fake.cmds), fake.cmds[-8:]
+assert any(c.startswith("slice set 0 mode=USB") for c in fake.cmds[-8:]), fake.cmds[-8:]
+assert app.cfg.mode_hfdl and not (app.cfg.mode_cw or app.cfg.mode_rtty or app.cfg.mode_psk31 or app.cfg.mode_amtor or app.cfg.mode_auto)
+assert app.hfdl_btn.cget("text") == "8942 kHz" and app.cfg.wide_band == "GEN HF"
+assert app.nb.tab(app.nb.select(), "text") == "PACKET HF"
+app._band("20m")
+wait(lambda: not app.cfg.mode_hfdl, 4)
+app.update()
+assert not app.cfg.mode_hfdl and app.hfdl_btn.cget("text") == "Scegli banda"
+print("HFDL GUI OK")
 print("GEN HF / bande OK")
 # il cursore segue subito il clic su uno spot (anche se la radio non rimanda lo status)
 app._band("20m"); wait(lambda: False, 1)

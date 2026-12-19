@@ -78,6 +78,7 @@ class Config:
     ui_lang_inst: str = ""                   # ultima lingua letta da lang.txt (per rilevare una nuova scelta nell'installer)
     help_lang: str = "it"                    # lingua della guida in linea: it / en
     mode_wspr: bool = False                 # WSPR (solo se scelto con il menu WSPR)
+    mode_hfdl: bool = False                 # HFDL (solo se scelto con il menu HFDL: un canale alla volta, USB sul VFO)
     wspr_dial: float = 0.0                  # frequenza di dial WSPR (Hz) scelta nel menu
     mode_vdl2: bool = True                  # VDL Mode 2 (D8PSK 31.5 kbit/s, 136.975 MHz): solo con SDRconnect
     mode_rds: bool = True                   # RDS sulla Wide FM (87.5-108 MHz): solo con SDRconnect
@@ -203,7 +204,7 @@ class Config:
         if self.rtty_baud not in ("auto", "45.45", "50", "75", "100"):
             self.rtty_baud = "auto"
         if not (self.mode_cw or self.mode_rtty or self.mode_psk31 or self.mode_psk63 or self.mode_amtor
-                or self.mode_pactor or self.mode_auto or self.mode_acars or self.mode_rds or self.mode_vdl2 or self.mode_packet or self.mode_wspr or self.mode_hfpacket):
+                or self.mode_pactor or self.mode_auto or self.mode_acars or self.mode_rds or self.mode_vdl2 or self.mode_packet or self.mode_wspr or self.mode_hfdl or self.mode_hfpacket):
             self.mode_cw = True
         from .bands import EXTRA_PLAN
         ok_wide = ("GEN HF", "LF/NDB") + (("V/U/SHF",) if self.client == "sdrconnect" else ())   # V/U/SHF solo con SDRconnect
