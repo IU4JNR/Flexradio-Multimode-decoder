@@ -114,7 +114,8 @@ def test_connection_errors_are_explained():
         TciRadio("127.0.0.1", lambda m: None, port).connect(2.0)
         raise AssertionError("doveva fallire")
     except ConnectionError as e:
-        assert "rifiutata" in str(e) and "TCI server" in str(e), e
+        # Linux: connessione rifiutata subito; Windows: la porta chiusa in locale viene ritentata per ~2 s e poi risulta "nessuna risposta"
+        assert ("rifiutata" in str(e) or "Nessuna risposta" in str(e)) and "TCI server" in str(e), e
     # porta che accetta ma non parla WebSocket -> messaggio sull'handshake
     srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1); port = srv.getsockname()[1]
     keep = []
