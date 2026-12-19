@@ -1,4 +1,4 @@
-# SDR Multimode Decoder (SDR MM Dec v. 1.4)
+# SDR Multimode Decoder (SDR MM Dec v. 1.4.1)
 
 Decodificatore multimodo e skimmer per radio **FlexRadio serie 6000/8000**, tramite **SmartSDR API** (TCP 4992) e flusso **DAX IQ** (VITA-49 su UDP, fino a 192 kHz). Riceve in HF e 6 m.
 È la versione per Flex di [SDRConnect MM Decoder](https://github.com/IU4JNR/MMSKM).
