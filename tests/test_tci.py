@@ -71,6 +71,25 @@ def test_tci_without_dds_uses_vfo_and_refuses_unapplied_center():
 
 
 TESTS = [test_parse, test_tci_decodes_and_controls, test_tci_without_dds_uses_vfo_and_refuses_unapplied_center]
+def test_mode_names_follow_tci_standard():
+    from flexcw.tci import TciRadio
+    r = TciRadio("127.0.0.1", lambda m: None, 1)
+    std = "AM,SAM,DSB,LSB,USB,CW,NFM,WFM,DIGL,DIGU,SPEC,DRM".split(",")
+    r.modulations = std
+    assert r._tci_mode("CW") == "CW"                       # in TCI il CW si chiama "CW", non "CWU"
+    assert r._tci_mode("RTTY", 7.040e6) == "DIGL" and r._tci_mode("RTTY", 14.083e6) == "DIGU"
+    assert r._tci_mode("DIGU") == "DIGU" and r._tci_mode("FM") == "NFM" and r._tci_mode("USB") == "USB"
+    r.modulations = "am,usb,lsb,cwu,cwl,digu".split(",")
+    assert r._tci_mode("CW") == "cwu"                      # server con nomi diversi e minuscoli
+    r.modulations = "AM,USB,LSB".split(",")
+    assert r._tci_mode("CW") == "USB" and r._tci_mode("RTTY", 14e6) == "USB"     # mai DIGU per un CW
+    r.modulations = ["AM", "FM"]
+    assert r._tci_mode("CW") is None                       # nessun modo adatto: non si cambia
+    r.modulations = []
+    assert r._tci_mode("CW") == "CW"
+
+
+
 def test_falls_back_to_other_tci_port():
     """Porta impostata 50001 ma il server (ExpertSDR2) ascolta su 40001: il programma la trova da solo."""
     x = synth(192000, 40, [(-20000, 20, "CQ CQ DE I3ABC I3ABC K ", 1.0)], seed=3)
@@ -109,7 +128,7 @@ def test_connection_errors_are_explained():
 
 
 if __name__ == "__main__":
-    for t in TESTS + [test_falls_back_to_other_tci_port, test_connection_errors_are_explained]:
+    for t in TESTS + [test_mode_names_follow_tci_standard, test_falls_back_to_other_tci_port, test_connection_errors_are_explained]:
         t0 = time.time()
         t()
         print(f"ok  {t.__name__} ({time.time() - t0:.1f}s)")

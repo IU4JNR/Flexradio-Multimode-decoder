@@ -23,8 +23,6 @@ PAN_ID = "tci"
 HEADER = 64
 SPOT_COLOR = 0xFF7FFF00                  # ARGB (intero) degli spot inviati al server
 
-FLEX_TO_TCI_MODE = {"CW": "CWU", "CWL": "CWL", "RTTY": "DIGU", "DIGU": "DIGU", "DIGL": "DIGL", "USB": "USB",
-                    "LSB": "LSB", "AM": "AM", "SAM": "SAM", "FM": "NFM", "NFM": "NFM", "DSB": "DSB"}
 
 
 # --------------------------------------------------------------------------- WebSocket minimale (client)
@@ -273,7 +271,7 @@ class TciRadio:
         elif name == "if_limits" and len(a) >= 2:
             self.if_limits = (float(a[0]), float(a[1]))
         elif name == "modulations_list":
-            self.modulations = [x.upper() for x in a]
+            self.modulations = list(a)
         elif name == "iq_samplerate" and a:
             self.iq_rate = int(float(a[0]))
             self._set_pan(bandwidth_mhz=self.iq_rate / 1e6)
@@ -295,14 +293,21 @@ class TciRadio:
         self.ws.send_text(s)
 
     def _tci_mode(self, flex_mode, hz=None):
-        m = FLEX_TO_TCI_MODE.get(flex_mode.upper(), flex_mode.upper())
-        if flex_mode.upper() == "RTTY" and hz is not None and hz < 10e6:
-            m = "DIGL"
-        if self.modulations and m not in self.modulations:
-            for alt in ("DIGU", "USB", "CWU", "LSB"):
-                if alt in self.modulations:
-                    return alt
-        return m
+        """Nome TCI del modo. TCI standard: AM, SAM, DSB, LSB, USB, CW, NFM, WFM, DIGL, DIGU (non esiste «CWU»); se il server
+        elenca i modi (modulations_list) si sceglie il primo candidato presente, senza mai passare a un modo digitale per un CW."""
+        fm = flex_mode.upper()
+        if fm == "RTTY":
+            cands = ["DIGL", "DIGU", "USB"] if (hz is not None and hz < 10e6) else ["DIGU", "DIGL", "USB"]
+        else:
+            cands = {"CW": ["CW", "CWU", "USB"], "CWL": ["CWL", "CW", "LSB"], "DIGU": ["DIGU", "USB"], "DIGL": ["DIGL", "LSB"],
+                     "FM": ["NFM", "FM"], "NFM": ["NFM", "FM"]}.get(fm, [fm])
+        have = {m.upper(): m for m in self.modulations}
+        if have:
+            for c in cands:
+                if c in have:
+                    return have[c]
+            return None                       # il server non ha un modo adatto: meglio lasciare quello attuale
+        return cands[0]
 
     def send(self, cmd):
         """Esegue un comando SmartSDR traducendolo in TCI. Restituisce [evento, stato, messaggio] come FlexRadio.send."""
@@ -340,7 +345,11 @@ class TciRadio:
             idx = int(tok[2])
             mode = cmd.split("mode=")[1].split()[0]
             f = self.slices.get(str(idx), {}).get("RF_frequency")
-            self.raw(f"modulation:{idx},{self._tci_mode(mode, float(f) * 1e6 if f else None)};")
+            m = self._tci_mode(mode, float(f) * 1e6 if f else None)
+            if m is None:
+                self.log(f"TCI: il server non ha un modo adatto a {mode}: lascio quello attuale")
+                return 1, "modo non disponibile"
+            self.raw(f"modulation:{idx},{m};")
             return 0, ""
         if cmd.startswith("display pan") and "center=" in cmd:
             hz = int(round(float(cmd.split("center=")[1].split()[0]) * 1e6))
