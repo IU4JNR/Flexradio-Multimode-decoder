@@ -11,10 +11,19 @@ def config_dir():
     return d
 
 
+VHF_MODES = ('acars', 'vdl2', 'rds', 'packet')
+
+
 @dataclass
 class Config:
     radio_ip: str = ""
-    client: str = "smartsdr"     # smartsdr / aethersdr / tci: come ci si collega (scelto nel popup all'avvio)
+    client: str = "smartsdr"     # smartsdr / aethersdr / tci / sdrconnect: come ci si collega (scelto nel popup all'avvio)
+    tci_host: str = "127.0.0.1"  # indirizzo del computer con il server TCI (non e' l'IP della radio)
+    sdrc_host: str = "127.0.0.1:5454"   # SDRconnect (host:porta della WebSocket API)
+    iq_mode: str = "auto"        # flusso SDRconnect: auto, full (Full IQ), lite (IQ Lite), compact (audio)
+    cw_pitch: float = 600.0      # tono CW (Hz) dell'audio demodulato, per il modo Compact
+    sdrc_notice: bool = True     # avviso (Full IQ richiesto) al primo collegamento a SDRconnect
+    vhf_saved: dict = field(default_factory=dict)    # scelte ACARS/VDL2/RDS/Packet VHF messe da parte quando il ricevitore non e' SDRconnect
     check_updates: bool = True   # all'avvio cerca su GitHub una release piu' recente
     ask_client: bool = True      # mostra il popup di scelta all'avvio
     protocol: str = "smartsdr"   # smartsdr (API SmartSDR + DAX IQ) / tci (WebSocket TCI: AetherSDR, ExpertSDR, ...)
@@ -62,16 +71,16 @@ class Config:
     mode_psk63: bool = True
     mode_amtor: bool = True                 # AMTOR / SITOR (FEC e ARQ)
     mode_pactor: bool = True                # PACTOR-I
-    mode_acars: bool = False                # ACARS (VHF aeronautico, AM + MSK 2400)
-    mode_packet: bool = False               # Packet AX.25 / APRS 1200 baud (da 30 MHz in su)
+    mode_acars: bool = True                 # ACARS (VHF aeronautico, AM + MSK 2400): solo con SDRconnect
+    mode_packet: bool = True                # Packet AX.25 / APRS 1200 baud (da 30 MHz in su): solo con SDRconnect
     mode_hfpacket: bool = True              # Packet HF 300 baud (AFSK 1600/1800 Hz in USB sul VFO)
     ui_lang: str = ""                        # lingua dell'interfaccia (it / en); vuoto = quella scelta nell'installer
     ui_lang_inst: str = ""                   # ultima lingua letta da lang.txt (per rilevare una nuova scelta nell'installer)
     help_lang: str = "it"                    # lingua della guida in linea: it / en
     mode_wspr: bool = False                 # WSPR (solo se scelto con il menu WSPR)
     wspr_dial: float = 0.0                  # frequenza di dial WSPR (Hz) scelta nel menu
-    mode_vdl2: bool = False                 # VDL Mode 2 (D8PSK 31.5 kbit/s, 136.975 MHz)
-    mode_rds: bool = False                  # RDS sulla Wide FM (87.5-108 MHz)
+    mode_vdl2: bool = True                  # VDL Mode 2 (D8PSK 31.5 kbit/s, 136.975 MHz): solo con SDRconnect
+    mode_rds: bool = True                   # RDS sulla Wide FM (87.5-108 MHz): solo con SDRconnect
     mode_auto: bool = True                   # riconoscimento automatico del modo (di default attivo, dalla 1.9)
     rtty_baud: str = "auto"                  # auto / 45.45 / 50 / 75 / 100
     rtty_reverse: bool = False               # scambia mark e space
@@ -129,6 +138,7 @@ class Config:
             with open(cls.path(), "r", encoding="utf-8") as f:
                 d = json.load(f)
         except Exception:
+            c.sanitize()
             return c
         for fl in fields(cls):
             if fl.name not in d:
@@ -146,8 +156,10 @@ class Config:
                 c.bandplan_dig["30m"] = [10100.0, 10150.0]
         except Exception:
             pass
-        for k in ("acars", "vdl2", "rds", "packet"):     # decoder VHF/a banda larga: non disponibili con il DAX IQ (max 192 kHz)
-            setattr(c, "mode_" + k, False)
+        if "vhf_saved" not in d:                         # configurazione delle versioni precedenti: i decoder VHF partono attivi (se c'e' SDRconnect)
+            for k in VHF_MODES:
+                setattr(c, "mode_" + k, True)
+            c.vhf_saved = {}
         c.sanitize()
         return c
 
@@ -161,9 +173,27 @@ class Config:
             self.bandplan_dig = clean_plan(self.bandplan_dig, default_dig_plan())
         except ValueError:
             self.bandplan_dig = default_dig_plan()
-        if self.client not in ("smartsdr", "aethersdr", "tci"):
+        if self.client not in ("smartsdr", "aethersdr", "tci", "sdrconnect"):
             self.client = "tci" if self.protocol == "tci" else "smartsdr"
-        self.protocol = "tci" if self.client == "tci" else "smartsdr"      # AetherSDR usa l'API SmartSDR (Multi-Flex)
+        self.protocol = {"tci": "tci", "sdrconnect": "sdrconnect"}.get(self.client, "smartsdr")   # AetherSDR usa l'API SmartSDR (Multi-Flex)
+        if self.iq_mode not in ("auto", "full", "lite", "compact"):
+            self.iq_mode = "auto"
+        try:
+            self.cw_pitch = min(max(float(self.cw_pitch), 200.0), 1500.0)
+        except (TypeError, ValueError):
+            self.cw_pitch = 600.0
+        # ACARS, VDL2, RDS e Packet VHF esistono solo con SDRconnect: con gli altri ricevitori sono spenti e le scelte restano da parte
+        if self.client == "sdrconnect":
+            if self.vhf_saved:
+                for k in VHF_MODES:
+                    if k in self.vhf_saved:
+                        setattr(self, "mode_" + k, bool(self.vhf_saved[k]))
+                self.vhf_saved = {}
+        else:
+            if not self.vhf_saved:
+                self.vhf_saved = {k: bool(getattr(self, "mode_" + k)) for k in VHF_MODES}
+            for k in VHF_MODES:
+                setattr(self, "mode_" + k, False)
         try:
             self.tci_port = int(self.tci_port)
         except (TypeError, ValueError):
@@ -176,7 +206,8 @@ class Config:
                 or self.mode_pactor or self.mode_auto or self.mode_acars or self.mode_rds or self.mode_vdl2 or self.mode_packet or self.mode_wspr or self.mode_hfpacket):
             self.mode_cw = True
         from .bands import EXTRA_PLAN
-        if self.wide_band not in ("GEN HF", "LF/NDB"):    # GEN HF (0-30 MHz) e LF/NDB (10-500 kHz): niente V/U/SHF con il DAX IQ
+        ok_wide = ("GEN HF", "LF/NDB") + (("V/U/SHF",) if self.client == "sdrconnect" else ())   # V/U/SHF solo con SDRconnect
+        if self.wide_band not in ok_wide:
             self.wide_band = ""
         if self.decode_mode not in MODES:
             self.decode_mode = "bandplan"

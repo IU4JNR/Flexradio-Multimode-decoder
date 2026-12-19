@@ -54,6 +54,10 @@ def test_center_and_config():
     cfg.mode_cw = False
     cfg.mode_rds = True
     cfg.sanitize()
+    assert not cfg.mode_cw and not cfg.mode_rds          # RDS esiste solo con SDRconnect
+    cfg.client = "sdrconnect"
+    cfg.mode_rds = True
+    cfg.sanitize()
     assert not cfg.mode_cw and cfg.mode_rds
 
 

@@ -1,4 +1,4 @@
-# SDR Multimode Decoder (SDR MM Dec v. 1.2)
+# SDR Multimode Decoder (SDR MM Dec v. 1.3)
 
 Decodificatore multimodo e skimmer per radio **FlexRadio serie 6000/8000**, tramite **SmartSDR API** (TCP 4992) e flusso **DAX IQ** (VITA-49 su UDP, fino a 192 kHz). Riceve in HF e 6 m.
 È la versione per Flex di [SDRConnect MM Decoder](https://github.com/IU4JNR/MMSKM).
@@ -43,7 +43,7 @@ Multimode decoder and skimmer for **FlexRadio 6000/8000** radios over the **Smar
 
 **Free software, voluntary donation** — this software is and will remain free; the *Buy me a coffee* button is entirely optional.
 
-## Collegamento e aggiornamenti (v. 1.2)
+## Collegamento e aggiornamenti (v. 1.3)
 - All'avvio un popup (nella lingua dell'installazione) chiede se collegarsi con **SmartSDR**, **AetherSDR** o **TCI**.
 - All'avvio il programma cerca su GitHub una release più recente: se c'è compare il pulsante **Aggiorna**, che scarica l'installer, disinstalla la versione precedente e installa la nuova (impostazioni conservate).
 - Il collegamento TCI è provato solo con un server simulato, non con un AetherSDR reale.
@@ -51,3 +51,6 @@ Multimode decoder and skimmer for **FlexRadio 6000/8000** radios over the **Smar
 ## Registrazione volontaria / Voluntary registration
 - **IT** – Il programma è **gratuito e senza alcuna limitazione**. La registrazione è del tutto **volontaria**: pulsante *Registrazione…* → si apre l'email già pronta per l'autore (nominativo e nome facoltativi), solo per sapere chi usa il programma.
 - **EN** – The program is **free with no limitation**. Registration is entirely **voluntary**: *Registration…* button → an email to the author opens ready to send (callsign and name optional), only to know who uses the program.
+
+## SDRconnect e decoder VHF/UHF (v. 1.3)
+Oltre a SmartSDR, AetherSDR e TCI, il ricevitore può essere **SDRconnect** (WebSocket API, di solito `127.0.0.1:5454`, con Full IQ abilitato). Solo con SDRconnect sono attivi e visibili ACARS, VDL2, RDS, Packet VHF e le bande V/U/SHF. Verificato soltanto con un server SDRconnect simulato, non con un ricevitore reale.

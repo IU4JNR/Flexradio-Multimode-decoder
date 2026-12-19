@@ -20,3 +20,6 @@ HTML in `docs/` -> `python tools/make_help.py` rigenera `flexcw/helpdata.py` e `
 
 ## Versioni
 X.Y = release maggiore, X.Y.n = piccole modifiche. 1.0 = prima versione.
+
+## 1.3
+SDRconnect (flexcw/sdrconnect.py, wsclient.py, vfoddc.py, audioiq.py) e decoder VHF visibili solo con client "sdrconnect" (Config.sanitize salva/ripristina vhf_saved; gui._apply_client_ui). Test: test_sdrconnect, test_vfo_wide, gui_smoke_sdrconnect.

@@ -14,7 +14,7 @@ from test_api import FakeRadio
 flexapi.API_PORT = 49950
 fake = FakeRadio(49950, secs=25)
 app = App("flex")
-assert "SDR Multimode Decoder" in app.title() and "1.2" in app.title(), app.title()
+assert "SDR Multimode Decoder" in app.title() and "1.3" in app.title(), app.title()
 assert isinstance(app.ctl, Controller)
 app.cfg.telnet_port = 0
 app.ctl.warmup = 1.0
@@ -33,7 +33,11 @@ for i in range(40):
     app.update(); time.sleep(0.05)
 print("spot:", [s["call"] for s in app.spots_all], "titolo:", app.title())
 assert any(s["call"] == "I3ABC" for s in app.spots_all)
-assert "GEN HF" in app.band_btns and "V/U/SHF" not in app.band_btns and not app.wide_btns
+assert "GEN HF" in app.band_btns
+app.update()
+assert not app.band_btns["V/U/SHF"].winfo_ismapped() and not any(b.winfo_ismapped() for b in app.wide_btns.values()), "VHF visibile senza SDRconnect"
+assert not any(k in app.mv for k in ("mode_acars", "mode_vdl2", "mode_rds", "mode_packet"))
+assert app.nb.tab(app._wide_tab, "text") == "PACKET HF"
 assert "20m" in list(app.band_cb.cget("values"))
 # GEN HF -> USB sullo slice, bande radioamatoriali -> CW
 app._band("GEN HF")

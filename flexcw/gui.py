@@ -278,6 +278,8 @@ class SpectrumView(ttk.Frame):
     def _window(snap):
         c, fs = snap["center"], snap["fs"]
         rg = snap["ranges"]
+        if snap.get("wide"):                                  # V/U/SHF: tutta la banda IQ come SDRconnect
+            return c - fs / 2.0, c + fs / 2.0
         if rg:
             lo, hi = min(a for a, b in rg), max(b for a, b in rg)
             pad = max((hi - lo) * 0.02, 300.0)
@@ -507,7 +509,8 @@ def highlight_calls(text):
     return red, green
 
 
-CLIENTS = {"smartsdr": "SmartSDR", "aethersdr": "AetherSDR", "tci": "TCI"}
+CLIENTS = {"smartsdr": "SmartSDR", "aethersdr": "AetherSDR", "tci": "TCI", "sdrconnect": "SDRconnect"}
+VHF_KEYS = ("mode_acars", "mode_vdl2", "mode_rds", "mode_packet")
 
 
 class RegistrationDialog(tk.Toplevel):
@@ -564,7 +567,11 @@ class ClientChoiceDialog(tk.Toplevel):
         ("tci", "TCI",
          "TCI: collegamento al server TCI di AetherSDR o di un altro programma (ExpertSDR, ...). Comandi e IQ passano "
          "dalla stessa connessione WebSocket. Serve l'indirizzo del computer e la porta (di solito 50001); "
-         "il server TCI va attivato nel programma."),
+         "il server TCI va attivato nel programma. ATTENZIONE: il server TCI e' sempre 127.0.0.1 (questo PC), mai l'IP della radio; "
+         "l'indirizzo e la porta si possono comunque modificare."),
+        ("sdrconnect", "SDRconnect",
+         "SDRconnect (SDRplay RSP): collegamento con la WebSocket API di SDRconnect (di solito 127.0.0.1:5454, con il FULL IQ abilitato). "
+         "Con questo ricevitore si attivano anche ACARS, VDL2, RDS, Packet VHF e le bande V/U/SHF fino a oltre 1 GHz."),
     )
 
     def __init__(self, app):
@@ -793,18 +800,26 @@ class SettingsDialog(tk.Toplevel):
         nb.add(f, text="Generale")
         self._row(f, 0, "Nominativo (spotter)", "my_call")
         self._row(f, 15, "Il tuo locatore (Maidenhead)", "my_grid", hint="per la direzione (Dir °) in Spot DX, es. JN55")
-        self._row(f, 1, "Sample rate DAX IQ (Hz)", "rate", ["24000", "48000", "96000", "192000"])
-        self._row(f, 2, "Canale DAX IQ", "iq_channel", ["1", "2", "3", "4"])
-        self._row(f, 3, "Ordine byte dei float IQ", "iq_endian", ["auto", "be", "le"])
+        if self.cfg.client != "sdrconnect":
+            self._row(f, 1, "Sample rate DAX IQ (Hz)", "rate", ["24000", "48000", "96000", "192000"])
+            self._row(f, 2, "Canale DAX IQ", "iq_channel", ["1", "2", "3", "4"])
+            self._row(f, 3, "Ordine byte dei float IQ", "iq_endian", ["auto", "be", "le"])
+        else:
+            self._row(f, 13, "Flusso SDRconnect", "iq_mode", ["auto", "full", "lite", "compact"],
+                      hint="Full IQ / IQ Lite (canale <=192 kHz) / Compact (solo audio); auto = riconosce da solo")
+            self._row(f, 14, "Tono CW audio Compact (Hz)", "cw_pitch", hint="solo modo Compact in CW")
         self._row(f, 4, "Soglia di rilevamento (dB)", "detect_db", hint="sul rumore")
         self._row(f, 5, "Porta cluster telnet", "telnet_port", hint="0 = disattivato")
         self._row(f, 12, "Correzione livello (dB)", "dbm_offset", hint="dBFS del panadapter + correzione = dBm mostrati")
         self._row(f, 6, "Durata massima spot (min, 0 = illimitata)", "spot_max_age",
                   hint="elenco e radio; poi lo spot sparisce")
         self._check(f, 7, "Inverti I/Q (se i segnali sono specchiati)", "invert_iq")
-        self._check(f, 8, "Invia gli spot al panadapter della radio", "spot_to_radio")
+        if self.cfg.client != "sdrconnect":
+            self._check(f, 8, "Invia gli spot al panadapter della radio", "spot_to_radio")
         self._check(f, 9, "Avviso sonoro per un nuovo Paese", "beep_new")
-        self._check(f, 10, "Cambiando banda sposta anche lo slice attivo (CW; GEN HF 1503 kHz AM; LF/NDB 300 kHz USB)", "band_moves_slice")
+        self._check(f, 10, ("Cambiando banda sposta anche il VFO (CW; GEN HF 1503 kHz AM; LF/NDB 300 kHz USB)"
+                            if self.cfg.client == "sdrconnect" else
+                            "Cambiando banda sposta anche lo slice attivo (CW; GEN HF 1503 kHz AM; LF/NDB 300 kHz USB)"), "band_moves_slice")
         ttk.Label(f, text="Rate, canale, endian e porta valgono alla prossima connessione.",
                   style="Muted.TLabel").grid(row=11, column=0, columnspan=3, sticky="w", pady=(10, 0))
 
@@ -863,22 +878,27 @@ class SettingsDialog(tk.Toplevel):
         self._check(f, 7, "PACTOR (livello I, 100 e 200 baud)", "mode_pactor")
         self._check(f, 8, "Riconoscimento automatico del modo (prova tutti i modi)", "mode_auto")
         self._check(f, 9, "Packet HF 300 baud (AFSK 1600/1800 Hz, USB sullo slice)", "mode_hfpacket")
-        ttk.Label(f, text="Baud RTTY").grid(row=13, column=0, sticky="w", pady=(6, 0))
+        if self.cfg.client == "sdrconnect":                       # decoder VHF: solo con SDRconnect
+            self._check(f, 10, "ACARS (VHF aeronautico, AM + MSK 2400 baud)", "mode_acars")
+            self._check(f, 11, "VDL Mode 2 (VHF aeronautico, D8PSK 31.5 kbit/s, 136.975 MHz)", "mode_vdl2")
+            self._check(f, 12, "RDS sulla Wide FM (87.5-108 MHz)", "mode_rds")
+            self._check(f, 13, "Packet AX.25 / APRS 1200 baud (da 30 MHz in su, es. 144.800 MHz)", "mode_packet")
+        ttk.Label(f, text="Baud RTTY").grid(row=17, column=0, sticky="w", pady=(6, 0))
         self.baud_v = tk.StringVar(value=self.cfg.rtty_baud)
         ttk.Combobox(f, textvariable=self.baud_v, state="readonly", width=8,
-                     values=["auto", "45.45", "50", "75", "100"]).grid(row=13, column=1, sticky="w", pady=(6, 0))
+                     values=["auto", "45.45", "50", "75", "100"]).grid(row=17, column=1, sticky="w", pady=(6, 0))
         ttk.Label(f, text="Bandplan digitale (kHz): RTTY/PSK non vengono mai decodificati fuori da questi limiti",
-                  style="Muted.TLabel").grid(row=14, column=0, columnspan=4, sticky="w", pady=(10, 2))
+                  style="Muted.TLabel").grid(row=18, column=0, columnspan=4, sticky="w", pady=(10, 2))
         self.dig_v = {}
         for r, band in enumerate(BAND_ORDER):
             lo, hi = self.cfg.bandplan_dig[band]
-            ttk.Label(f, text=band, font=FONT_B).grid(row=15 + r, column=0, sticky="w", padx=4, pady=1)
+            ttk.Label(f, text=band, font=FONT_B).grid(row=19 + r, column=0, sticky="w", padx=4, pady=1)
             a, b = tk.StringVar(value=f"{lo:g}"), tk.StringVar(value=f"{hi:g}")
-            ttk.Entry(f, textvariable=a, width=9).grid(row=15 + r, column=1, padx=4)
-            ttk.Entry(f, textvariable=b, width=9).grid(row=15 + r, column=2, padx=4)
+            ttk.Entry(f, textvariable=a, width=9).grid(row=19 + r, column=1, padx=4)
+            ttk.Entry(f, textvariable=b, width=9).grid(row=19 + r, column=2, padx=4)
             self.dig_v[band] = (a, b)
         ttk.Button(f, text="Ripristina predefiniti", command=self._reset_dig).grid(
-            row=15 + len(BAND_ORDER), column=0, columnspan=3, sticky="w", pady=(8, 0))
+            row=19 + len(BAND_ORDER), column=0, columnspan=3, sticky="w", pady=(8, 0))
 
     def _reset_dig(self):
         for band, (lo, hi) in default_dig_plan().items():
@@ -1155,10 +1175,8 @@ class App(tk.Tk):
         self.master_db = MasterDB()
         self.master_db.auto_load(self.cfg.master_path)
         set_master(self.master_db)
-        from .app import Controller
-        self.ctl = Controller(self.cfg, lambda m: self.q.put(("log", m)),
-                              lambda s: self.q.put(("spot", s)), self.dxcc, self.worked, self.master_db,
-                              lambda s: self.q.put(("unspot", s)))
+        self.ctl = None
+        self._make_ctl()
         self.spots_all = []
         self._snap = None
         self.decoders = []
@@ -1179,7 +1197,30 @@ class App(tk.Tk):
             self.after(2500, self._check_update_async)
         if self.cfg.ask_client and not os.environ.get("FMD_NO_STARTUP_DIALOG"):
             self.after(400, lambda: ClientChoiceDialog(self))
-        self._update_band_buttons()
+        self._apply_client_ui()
+
+    def _make_ctl(self):
+        """Controller del ricevitore scelto: SDRconnect (WebSocket API) oppure Flex / AetherSDR / TCI."""
+        if self.cfg.client == "sdrconnect":
+            from .sdrconnect import SdrConnectController as C
+        else:
+            from .app import Controller as C
+        ctl = C(self.cfg, lambda m: self.q.put(("log", m)),
+                lambda s: self.q.put(("spot", s)), self.dxcc, self.worked, self.master_db,
+                lambda s: self.q.put(("unspot", s)))
+        ctl.on_wide = lambda it: self.q.put(("wide", it))
+        self.ctl = ctl
+        return ctl
+
+    def _ensure_ctl(self):
+        """Prima di collegarsi: il controller deve essere quello del ricevitore scelto."""
+        want_sdrc = self.cfg.client == "sdrconnect"
+        if (self.ctl.__class__.__name__ == "SdrConnectController") != want_sdrc:
+            try:
+                self.ctl.disconnect()
+            except Exception:
+                pass
+            self._make_ctl()
 
     # ------------------------------------------------------------------ UI
     def _build(self):
@@ -1187,21 +1228,21 @@ class App(tk.Tk):
         top.pack(fill="x")
         from . import registration as _reg
         self.btn_reg = ttk.Button(top, text=_reg.texts(self.cfg.ui_lang)["btn"], command=self._open_registration)
-        ttk.Label(top, text="Radio").pack(side="left")
+        self.lbl_radio = ttk.Label(top, text="Radio")
+        self.lbl_radio.pack(side="left")
+        self._shown_client = self.cfg.client
         self.proto_v = tk.StringVar(value=CLIENTS[self.cfg.client])
         self.proto_cb = ttk.Combobox(top, textvariable=self.proto_v, width=11, state="readonly",
                                      values=list(CLIENTS.values()))
         self.proto_cb.pack(side="left", padx=(6, 0))
         self.proto_cb.bind("<<ComboboxSelected>>", lambda e: self._proto_changed())
-        self.ip = tk.StringVar(value=self.cfg.radio_ip)
+        self.ip = tk.StringVar(value=self._host_of(self.cfg.client))
         self.ip_cb = ttk.Combobox(top, textvariable=self.ip, width=26)
         self.ip_cb.pack(side="left", padx=(6, 4))
         self.tci_port_v = tk.StringVar(value=str(self.cfg.tci_port))
         self.tci_port_e = ttk.Entry(top, textvariable=self.tci_port_v, width=6)
         self.btn_search = ttk.Button(top, text="Cerca", command=self._discover)
         self.btn_search.pack(side="left")
-        if self.cfg.client == "tci":
-            self.tci_port_e.pack(side="left", padx=(0, 4), after=self.ip_cb)
         self.btn = ttk.Button(top, text="Connetti", style="Accent.TButton", command=self._toggle)
         self.btn.pack(side="left", padx=8)
         self.led = tk.Label(top, text="●", fg=MUTED, bg=BG, font=("Segoe UI", 14))
@@ -1244,6 +1285,15 @@ class App(tk.Tk):
             b.pack(side="left", padx=(8 if name == "GEN HF" else 1, 1))
             self.band_btns[name] = b
         self.wide_btns = {}
+        self._vhf_bar = bar
+        self.vhf_widgets = []                  # pulsanti e schede visibili solo con SDRconnect
+        b = ttk.Button(bar, text="V/U/SHF", style="Band.TButton", width=8, command=lambda: self._band("V/U/SHF"))
+        self.band_btns["V/U/SHF"] = b
+        self.vhf_widgets.append(b)
+        for name, key in (("ACARS", "mode_acars"), ("VDL2", "mode_vdl2"), ("RDS", "mode_rds")):
+            b = ttk.Button(bar, text=name, style="Band.TButton", width=6, command=lambda n=name, k=key: self._wide_mode(n, k))
+            self.wide_btns[key] = b
+            self.vhf_widgets.append(b)
         from .wspr import band_labels
         self.wspr_var = tk.StringVar(value="Scegli banda")
         self.wspr_cb = ttk.Combobox(bar2, textvariable=self.wspr_var, state="readonly", width=12, values=band_labels(60.0))
@@ -1256,7 +1306,8 @@ class App(tk.Tk):
         ttk.Label(bar2, text="Marittimo").pack(side="left", padx=(14, 4))
         self.mar_cb.pack(side="left", padx=(0, 1))
         self.mar_cb.bind("<<ComboboxSelected>>", lambda e: self._navtex_pick(self.mar_var.get()))
-        ttk.Label(bar, text="Decodifica").pack(side="left", padx=(8, 3))
+        self._lbl_decode = ttk.Label(bar, text="Decodifica")
+        self._lbl_decode.pack(side="left", padx=(8, 3))
         self.mode_var = tk.StringVar(value=MODE_LABELS[self.cfg.decode_mode])
         cb = ttk.Combobox(bar, textvariable=self.mode_var, state="readonly", width=10,
                           values=[MODE_LABELS[m] for m in MODES])
@@ -1389,13 +1440,18 @@ class App(tk.Tk):
         self.footer.pack(fill="x")
 
     # ------------------------------------------------------------ PACKET HF
+    WIDE_HINT_HF = "Packet AX.25 a 300 baud (AFSK 1600/1800 Hz, USB): sintonizza lo slice sulla frequenza, es. 14.103 MHz."
+    WIDE_HINT_SDRC = ("Pulsanti ACARS, VDL2, RDS e V/U/SHF (Packet): portano SDRconnect sulla frequenza e sul modo giusti. "
+                      "Sintonizza il cursore sul canale da decodificare. Packet HF 300 baud: USB sul VFO.")
+
     def _build_wide_tab(self, nb):
         tab = ttk.Frame(nb)
         nb.add(tab, text="PACKET HF")
+        self._wide_tab = tab
         bar = ttk.Frame(tab, padding=(6, 4))
         bar.pack(fill="x")
-        ttk.Label(bar, text="Packet AX.25 a 300 baud (AFSK 1600/1800 Hz, USB): sintonizza lo slice sulla frequenza, es. 14.103 MHz.",
-                  style="Muted.TLabel").pack(side="left")
+        self._wide_hint = ttk.Label(bar, text=self.WIDE_HINT_HF, style="Muted.TLabel")
+        self._wide_hint.pack(side="left")
         ttk.Button(bar, text="Cancella", command=self._wide_clear).pack(side="right")
         cols = (("utc", "UTC", 56, "center"), ("kind", "Tipo", 56, "center"), ("freq", "kHz", 90, "e"),
                 ("id", "ID / Reg.", 110, "w"), ("text", "Contenuto", 760, "w"))
@@ -1408,6 +1464,9 @@ class App(tk.Tk):
         tv.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         tv.tag_configure("PktHF", foreground="#e0b0ff")
+        tv.tag_configure("RDS", foreground="#ffd479")
+        tv.tag_configure("VDL2", foreground="#8fe3a2")
+        tv.tag_configure("Packet", foreground="#c9a7ff")
         tv.tag_configure("bad", foreground="#7d8a97")
         self.wide_tv = tv
         self.wide_rows = {}                      # chiave -> iid
@@ -1758,6 +1817,16 @@ class App(tk.Tk):
     def _build_modes_menu(self, bar):
         mb = ttk.Menubutton(bar, text="Modi", width=5)
         m = tk.Menu(mb, tearoff=0, bg=PANEL2, fg=FG)
+        mb["menu"] = m
+        mb.pack(side="left", padx=(6, 0))
+        self.modes_btn = mb
+        self._modes_menu = m
+        self._fill_modes_menu()
+
+    def _fill_modes_menu(self):
+        """(Ri)costruisce il menu Modi: ACARS, VDL2, RDS e Packet VHF compaiono solo con SDRconnect."""
+        m = self._modes_menu
+        m.delete(0, "end")
         self.mv = {}
         self.auto_var = tk.BooleanVar(value=bool(self.cfg.mode_auto))
         m.add_checkbutton(label="Riconoscimento automatico del modo", variable=self.auto_var,
@@ -1770,7 +1839,11 @@ class App(tk.Tk):
             self.mv[key] = v
             m.add_checkbutton(label=label, variable=v, command=self._modes_changed)
         m.add_separator()
-        for key, label in (("mode_wspr", "WSPR (usa il menu WSPR della barra)"),):
+        extra = [("mode_wspr", "WSPR (usa il menu WSPR della barra)")]
+        if self.cfg.client == "sdrconnect":
+            extra = [("mode_acars", "ACARS (VHF aeronautico)"), ("mode_vdl2", "VDL Mode 2 (136.975 MHz)"),
+                     ("mode_rds", "RDS (Wide FM)"), ("mode_packet", "Packet (AX.25 / APRS, da 30 MHz)")] + extra
+        for key, label in extra:
             v = tk.BooleanVar(value=bool(getattr(self.cfg, key)))
             self.mv[key] = v
             m.add_checkbutton(label=label, variable=v, command=self._modes_changed)
@@ -1782,9 +1855,6 @@ class App(tk.Tk):
         m.add_separator()
         self.rev_var = tk.BooleanVar(value=self.cfg.rtty_reverse)
         m.add_checkbutton(label="RTTY inverti (mark/space)", variable=self.rev_var, command=self._modes_changed)
-        mb["menu"] = m
-        mb.pack(side="left", padx=(6, 0))
-        self.modes_btn = mb
         self._modes_label()
 
     def _modes_label(self):
@@ -1840,21 +1910,27 @@ class App(tk.Tk):
         self._sel = name if name in EXTRA_PLAN else None
         self._auto_modes(name)
         if self.ctl.connected:
-            threading.Thread(target=self.ctl.go_band, args=(name,), daemon=True).start()
+            if name == "V/U/SHF":
+                threading.Thread(target=self.ctl.preset_wide, args=("V/U/SHF",), daemon=True).start()
+            else:
+                threading.Thread(target=self.ctl.go_band, args=(name,), daemon=True).start()
         elif name in EXTRA_PLAN:
             self.cfg.wide_band = name
         self._update_band_buttons()
 
     HF_MODES = ("mode_cw", "mode_rtty", "mode_pactor", "mode_amtor", "mode_psk31", "mode_psk63", "mode_hfpacket")
-    ALL_MODES = HF_MODES + ("mode_wspr",)
+    ALL_MODES = HF_MODES + VHF_KEYS + ("mode_wspr",)
 
     def _set_modes(self, on_keys, auto=False):
         """Abilita esattamente i modi indicati (gli altri vengono disattivati) e aggiorna menu Modi e motore.
         auto=True mantiene attivo il riconoscimento automatico del modo (bande HF)."""
         on = set(on_keys)
         for k in self.ALL_MODES:
+            if k in VHF_KEYS and self.cfg.client != "sdrconnect":
+                continue                                  # ACARS, VDL2, RDS e Packet VHF esistono solo con SDRconnect
             setattr(self.cfg, k, k in on)
-            self.mv[k].set(k in on)
+            if k in self.mv:
+                self.mv[k].set(k in on)
         self.cfg.mode_auto = bool(auto)
         self.auto_var.set(bool(auto))
         self.cfg.save()
@@ -1870,13 +1946,28 @@ class App(tk.Tk):
         if name == "LF/NDB":                                  # 10-500 kHz: solo CW (identificativi dei radiofari)
             self._set_modes(("mode_cw",), auto=False)
             return
+        if name == "V/U/SHF":
+            self._set_modes(("mode_packet",))
+            return
         self._set_modes(self.HF_MODES, auto=True)           # bande HF: riconoscimento automatico del modo attivo
+
+    def _wide_mode(self, name, key):
+        """Pulsanti ACARS / VDL2 / RDS (solo SDRconnect): attivano il decoder e portano SDRconnect sul preset (AM / AM / WFM).
+        I decoder si disattivano dal menu Modi."""
+        c = self.cfg
+        self._sel = name
+        self._set_modes((key,))                     # ACARS / VDL2 / RDS: solo il decoder scelto
+        if self.ctl.connected:
+            threading.Thread(target=self.ctl.preset_wide, args=(name,), daemon=True).start()
+        else:
+            c.wide_band = "V/U/SHF"
+        self._update_band_buttons()
 
     def _update_band_buttons(self):
         from .bands import EXTRA_PLAN, band_of
         wb = self.cfg.wide_band
         sel = self._sel
-        if not wb or (sel in EXTRA_PLAN and sel != wb):
+        if not wb or (sel in ("ACARS", "VDL2", "RDS") and wb != "V/U/SHF") or (sel in EXTRA_PLAN and sel != wb):
             sel = None
         if wb and sel is None:
             sel = wb
@@ -1889,6 +1980,9 @@ class App(tk.Tk):
             self.band_var.set(cur or "")
         for n, b in self.band_btns.items():
             b.configure(style="BandGreen.TButton" if n == sel else "Band.TButton")
+        names = {"mode_acars": "ACARS", "mode_vdl2": "VDL2", "mode_rds": "RDS"}
+        for k, b in getattr(self, "wide_btns", {}).items():
+            b.configure(style="BandGreen.TButton" if names[k] == sel else "Band.TButton")
         self._cur_band = cur
         if not self.cfg.mode_wspr and self.wspr_var.get() != "Scegli banda":
             self.wspr_var.set("Scegli banda")
@@ -1980,17 +2074,80 @@ class App(tk.Tk):
                  if not w.empty else f"Paesi: {self.dxcc.source} · Nessun log importato (stato nuovo/lavorato non disponibile)")
 
     # ------------------------------------------------------------- radio
+    def _host_of(self, client):
+        """Indirizzo memorizzato per il ricevitore: IP della radio (SmartSDR/AetherSDR), computer del server TCI, host:porta di SDRconnect."""
+        c = self.cfg
+        return {"sdrconnect": c.sdrc_host, "tci": c.tci_host}.get(client, c.radio_ip)
+
+    def _store_host(self, client):
+        v = self.ip.get().strip().split(" ")[0] if client != "sdrconnect" else self.ip.get().strip()
+        if client == "sdrconnect":
+            self.cfg.sdrc_host = v or "127.0.0.1:5454"
+        elif client == "tci":
+            self.cfg.tci_host = v or "127.0.0.1"
+        else:
+            self.cfg.radio_ip = v
+
     def _proto_changed(self):
-        """Con TCI serve la porta del server (di solito 50001) e non c'e' ricerca automatica."""
-        tci = self.proto_v.get() == CLIENTS["tci"]
-        if tci:
+        """Cambio di ricevitore: ogni tipo ha il suo indirizzo; con SDRconnect compaiono ACARS, VDL2, RDS, V/U/SHF e Packet VHF."""
+        new = {v: k for k, v in CLIENTS.items()}.get(self.proto_v.get(), "smartsdr")
+        old = self._shown_client
+        if new == old:
+            self._apply_client_ui()
+            return
+        if self.ctl.connected:
+            self.ctl.disconnect()
+            self._log("Disconnesso: cambiato il ricevitore")
+            self.view.show_message("Non connesso: premi Connetti")
+        self._store_host(old)
+        self._shown_client = new
+        self.cfg.client = new
+        self.cfg.sanitize()
+        self.cfg.save()
+        if new == "tci":
+            self.cfg.tci_host = "127.0.0.1"                  # il server TCI e' sul PC: indirizzo automatico, modificabile
+            self._log(self._L("DISCLAIMER TCI: il server TCI e' sempre 127.0.0.1 (il PC su cui gira AetherSDR/ExpertSDR), "
+                              "mai l'IP della radio. L'indirizzo resta modificabile.",
+                              "TCI DISCLAIMER: the TCI server is always 127.0.0.1 (the PC running AetherSDR/ExpertSDR), "
+                              "never the radio's IP. The address stays editable."))
+        self.ip.set(self._host_of(new))
+        self._busy = False
+        self._ensure_ctl()
+        self._apply_client_ui()
+
+    def _apply_client_ui(self):
+        c = self.cfg.client
+        sdrc = c == "sdrconnect"
+        self.lbl_radio.configure(text={"sdrconnect": "SDRconnect", "tci": self._L("TCI: PC", "TCI: PC")}.get(c, "Radio"))
+        if c == "tci":
             self.tci_port_e.pack(side="left", padx=(0, 4), after=self.ip_cb)
             if not self.ip.get().strip():
                 self.ip.set("127.0.0.1")
         else:
             self.tci_port_e.pack_forget()
+        if c in ("tci", "sdrconnect"):
+            self.btn_search.pack_forget()
+        elif not self.btn_search.winfo_manager():
+            self.btn_search.pack(side="left", after=self.ip_cb)
+        for i, w in enumerate(self.vhf_widgets):
+            if sdrc:
+                if not w.winfo_manager():
+                    w.pack(side="left", padx=(8 if i in (0, 1) else 1, 1), before=self._lbl_decode)
+            else:
+                w.pack_forget()
+        try:
+            self.nb.tab(self._wide_tab, text="ACARS/RDS/PACKET" if sdrc else "PACKET HF")
+        except tk.TclError:
+            pass
+        self._wide_hint.configure(text=self.WIDE_HINT_SDRC if sdrc else self.WIDE_HINT_HF)
+        self._fill_modes_menu()
+        self._update_band_buttons()
 
     def _discover(self):
+        if self.cfg.client == "sdrconnect":
+            self._log("SDRconnect: inserisci host:porta (di solito 127.0.0.1:5454); in SDRconnect avvia il dispositivo e abilita "
+                      "la WebSocket API con il FULL IQ.")
+            return
         if self.proto_v.get() == CLIENTS["tci"]:
             self._log("TCI: inserisci l'indirizzo del computer con AetherSDR/ExpertSDR (127.0.0.1 se e' questo) e la porta "
                       "del server TCI (50001 per AetherSDR e ExpertSDR3, 40001 per ExpertSDR2); nel programma del server il TCI va attivato.")
@@ -2008,18 +2165,26 @@ class App(tk.Tk):
             self.view.show_message("Non connesso: premi Connetti")
             self._set_status()
             return
-        ip = self.ip.get().strip().split(" ")[0]
-        if not ip:
-            messagebox.showinfo(APP_NAME, "Inserisci l'IP della radio o premi Cerca.")
+        client = {v: k for k, v in CLIENTS.items()}.get(self.proto_v.get(), "smartsdr")
+        ip = self.ip.get().strip() if client == "sdrconnect" else self.ip.get().strip().split(" ")[0]
+        if not ip and client != "sdrconnect":
+            messagebox.showinfo(APP_NAME, "Inserisci l'IP della radio o premi Cerca." if client != "tci"
+                                else "Inserisci l'indirizzo del computer con il server TCI (127.0.0.1 se e' questo).")
             return
-        self.cfg.radio_ip = ip
-        self.cfg.client = {v: k for k, v in CLIENTS.items()}.get(self.proto_v.get(), "smartsdr")
+        if client == "sdrconnect":
+            ip = ip or "127.0.0.1:5454"
+        self.cfg.client = client
+        self._shown_client = client
+        self._store_host(client)
         try:
             self.cfg.tci_port = int(self.tci_port_v.get())
         except ValueError:
             self.cfg.tci_port = 50001
         self.cfg.sanitize()
         self.cfg.save()
+        self._ensure_ctl()
+        if client == "sdrconnect":
+            self._sdrc_notice()
         self._busy = True
         self._set_status()
 
@@ -2031,6 +2196,22 @@ class App(tk.Tk):
                 self.ctl.disconnect()
                 self.q.put(("error", str(e)))
         threading.Thread(target=work, daemon=True).start()
+
+    def _sdrc_notice(self):
+        """Primo collegamento a SDRconnect: ricorda che serve il FULL IQ."""
+        if not self.cfg.sdrc_notice or os.environ.get("FLEXCW_NO_DISCLAIMER") or os.environ.get("FMD_NO_STARTUP_DIALOG"):
+            return
+        self.cfg.sdrc_notice = False
+        self.cfg.save()
+        messagebox.showinfo("SDRconnect", self._L(
+            "Per funzionare con SDRconnect serve il FULL IQ (flusso IQ completo sulla WebSocket API, porta 5454).\n\n"
+            "Prima di collegarti:\n  1. avvia il dispositivo in SDRconnect (Start);\n"
+            "  2. abilita la WebSocket API e il Full IQ nelle impostazioni;\n  3. poi premi Connetti.\n\n"
+            "Senza Full IQ non arrivano campioni IQ e non viene decodificato nulla.",
+            "SDRconnect requires FULL IQ (complete IQ stream on the WebSocket API, port 5454).\n\n"
+            "Before connecting:\n  1. start the device in SDRconnect (Start);\n"
+            "  2. enable the WebSocket API and Full IQ in its settings;\n  3. then press Connect.\n\n"
+            "Without Full IQ no IQ samples arrive and nothing is decoded."), parent=self)
 
     def _close(self):
         try:
