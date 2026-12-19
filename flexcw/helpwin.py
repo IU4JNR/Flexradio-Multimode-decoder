@@ -32,7 +32,7 @@ def pdf_path(lang="it"):
     base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else \
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs")
     for d in (base, os.path.join(base, "docs")):
-        p = os.path.abspath(os.path.join(d, "Manual_Flex_Multimode_Decoder_EN.pdf" if lang == "en" else "Manuale_Flex_Multimode_Decoder.pdf"))
+        p = os.path.abspath(os.path.join(d, "Manual_SDR_Multimode_Decoder_EN.pdf" if lang == "en" else "Manuale_SDR_Multimode_Decoder.pdf"))
         if os.path.exists(p):
             return p
     return ""

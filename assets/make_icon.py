@@ -1,4 +1,4 @@
-"""Genera l'icona di Flex Multimode Decoder (panadapter + waterfall + scritta FR MM dec): assets/icon.ico, icon.png, flexcw/icon_data.py."""
+"""Genera l'icona di SDR Multimode Decoder (panadapter + waterfall + scritta FR MM dec): assets/icon.ico, icon.png, flexcw/icon_data.py."""
 import base64
 import io
 import os

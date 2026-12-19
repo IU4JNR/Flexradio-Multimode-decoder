@@ -1,4 +1,4 @@
-"""Fumo GUI del Flex Multimode Decoder: avvio, titolo, collegamento a una finta radio SmartSDR, menu, help, Spot DX."""
+"""Fumo GUI del SDR Multimode Decoder: avvio, titolo, collegamento a una finta radio SmartSDR, menu, help, Spot DX."""
 import os, sys, time, tempfile
 os.environ["APPDATA"] = tempfile.mkdtemp()
 os.environ["HOME"] = os.environ["APPDATA"]
@@ -14,7 +14,7 @@ from test_api import FakeRadio
 flexapi.API_PORT = 49950
 fake = FakeRadio(49950, secs=25)
 app = App("flex")
-assert "Flex Multimode Decoder" in app.title() and "1.10" in app.title(), app.title()
+assert "SDR Multimode Decoder" in app.title() and "1.0" in app.title(), app.title()
 assert isinstance(app.ctl, Controller)
 app.cfg.telnet_port = 0
 app.ctl.warmup = 1.0

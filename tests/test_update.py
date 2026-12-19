@@ -17,13 +17,20 @@ def test_versions():
 
 
 def test_check():
-    i = U.check_latest("1.09 beta", lambda url: rel("v1.10-beta"))
-    assert i and i["version"] == "1.10" and i["url"].endswith(".exe"), i
-    assert U.check_latest("1.10 beta", lambda url: rel("v1.10-beta")) is None
-    assert U.check_latest("1.09 beta", lambda url: rel("v1.10-beta", draft=True)) is None
-    assert U.check_latest("1.09 beta", lambda url: rel("v1.10-beta", exe=False))["url"] == ""
-    bad = rel("v1.10-beta"); bad["assets"][0]["browser_download_url"] = "https://evil.example/x.exe"
-    assert U.check_latest("1.09 beta", lambda url: bad)["url"] == ""      # solo asset di questo repository
+    i = U.check_latest("1.0", lambda url: rel("v1.1"))
+    assert i and i["version"] == "1.1" and i["url"].endswith(".exe"), i
+    assert U.check_latest("1.1", lambda url: rel("v1.1")) is None
+    assert U.check_latest("1.0", lambda url: rel("v1.1", draft=True)) is None
+    assert U.check_latest("1.0", lambda url: rel("v1.1", exe=False))["url"] == ""
+    bad = rel("v1.1"); bad["assets"][0]["browser_download_url"] = "https://evil.example/x.exe"
+    assert U.check_latest("1.0", lambda url: bad)["url"] == ""      # solo asset di questo repository
+
+
+def test_beta_releases_are_ignored():
+    assert U.check_latest("1.0", lambda url: rel("v1.10-beta")) is None
+    pre = rel("v1.1"); pre["prerelease"] = True
+    assert U.check_latest("1.0", lambda url: pre) is None
+    assert U.check_latest("1.0", lambda url: rel("v1.1"))["version"] == "1.1"
 
 
 def test_download_refuses_foreign_url():
@@ -40,6 +47,6 @@ def test_args():
 
 
 if __name__ == "__main__":
-    for t in (test_versions, test_check, test_download_refuses_foreign_url, test_args):
+    for t in (test_versions, test_check, test_beta_releases_are_ignored, test_download_refuses_foreign_url, test_args):
         t(); print("ok ", t.__name__)
     print("OK")

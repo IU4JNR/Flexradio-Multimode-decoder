@@ -4,3 +4,6 @@ build/
 dist/
 .venv/
 *.spec
+*.key
+licenses.csv
+.sdrmmd_generator.json

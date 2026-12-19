@@ -7,15 +7,15 @@ import sys
 import tempfile
 import urllib.request
 
-REPO = "IU4JNR/Flexradio-Multimode-decoder"
+REPO = "IU4JNR/SDR-MultiMode-decoder"
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 ALLOWED_PREFIX = f"https://github.com/{REPO}/releases/download/"
-UA = "FlexMultimodeDecoder-updater"
+UA = "SDRMultimodeDecoder-updater"
 
 
 def parse_version(s):
-    """'1.10 beta', 'v1.10-beta', 'Flex MM Dec v. 1.10 beta' -> (1, 10); None se non riconosciuta."""
+    """'1.10 beta', 'v1.10-beta', 'SDR MM Dec v. 1.10 beta' -> (1, 10); None se non riconosciuta."""
     m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", str(s or ""))
     if not m:
         return None
@@ -38,7 +38,7 @@ def check_latest(current, fetch=None):
     'url' e' l'installer .exe della release (vuoto se assente). Solleva eccezione se la rete non risponde."""
     data = (fetch or _http_json)(API_LATEST)
     tag = data.get("tag_name") or data.get("name") or ""
-    if data.get("draft"):
+    if data.get("draft") or data.get("prerelease") or "beta" in tag.lower():
         return None
     if not is_newer(tag, current):
         return None
@@ -49,7 +49,7 @@ def check_latest(current, fetch=None):
             url = u
             break
     v = parse_version(tag)
-    return {"version": f"{v[0]}.{v[1]:02d}" if v[2] == 0 else ".".join(map(str, v)), "tag": tag, "url": url,
+    return {"version": f"{v[0]}.{v[1]}" if v[2] == 0 else ".".join(map(str, v)), "tag": tag, "url": url,
             "page": data.get("html_url") or RELEASES_PAGE, "notes": (data.get("body") or "")[:1500]}
 
 

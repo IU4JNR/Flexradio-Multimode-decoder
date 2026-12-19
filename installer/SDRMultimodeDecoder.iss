@@ -1,12 +1,12 @@
-; Inno Setup 6 - installer per Flex Multimode Decoder
-; Compilare DOPO aver eseguito PyInstaller: richiede dist\FlexMultimodeDecoder\
+; Inno Setup 6 - installer per SDR Multimode Decoder
+; Compilare DOPO aver eseguito PyInstaller: richiede dist\SDRMultimodeDecoder\
 
-#define MyAppName "Flex Multimode Decoder"
-#define MyAppVersion "1.10 beta"
-#define MyAppExe "FlexMultimodeDecoder.exe"
+#define MyAppName "SDR Multimode Decoder"
+#define MyAppVersion "1.0"
+#define MyAppExe "SDRMultimodeDecoder.exe"
 
 [Setup]
-AppId={{7E3B5C2A-91D4-4F6E-8A17-C4B2D9E05F68}
+AppId={{59CAF567-2255-4F60-A00D-11EBCE2FD2AA}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher=IU4JNR
@@ -14,7 +14,7 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
-OutputBaseFilename=Flex MM Dec v. 1.10 beta
+OutputBaseFilename=SDR MM Dec v. 1.0
 Compression=lzma2/max
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
@@ -33,19 +33,19 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "firewall"; Description: "Consenti l'app nel firewall di Windows (necessario per ricevere lo stream DAX IQ dalla radio) / Allow the app through Windows Firewall (needed for the DAX IQ stream)"; GroupDescription: "Rete / Network:"
 
 [Files]
-Source: "..\dist\FlexMultimodeDecoder\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion createallsubdirs
+Source: "..\dist\SDRMultimodeDecoder\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion createallsubdirs
 Source: "..\assets\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\docs\Manuale_Flex_Multimode_Decoder.pdf"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\docs\Manuale_Flex_Multimode_Decoder.html"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\docs\Manual_Flex_Multimode_Decoder_EN.pdf"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\docs\Manual_Flex_Multimode_Decoder_EN.html"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\docs\Manuale_SDR_Multimode_Decoder.pdf"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\docs\Manuale_SDR_Multimode_Decoder.html"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\docs\Manual_SDR_Multimode_Decoder_EN.pdf"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\docs\Manual_SDR_Multimode_Decoder_EN.html"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; IconFilename: "{app}\icon.ico"
-Name: "{autoprograms}\{#MyAppName} - Manuale (PDF)"; Filename: "{app}\Manuale_Flex_Multimode_Decoder.pdf"; Languages: italian
-Name: "{autoprograms}\{#MyAppName} - Manual (PDF, English)"; Filename: "{app}\Manual_Flex_Multimode_Decoder_EN.pdf"; Languages: italian
-Name: "{autoprograms}\{#MyAppName} - Manual (PDF)"; Filename: "{app}\Manual_Flex_Multimode_Decoder_EN.pdf"; Languages: english
-Name: "{autoprograms}\{#MyAppName} - Manuale (PDF, italiano)"; Filename: "{app}\Manuale_Flex_Multimode_Decoder.pdf"; Languages: english
+Name: "{autoprograms}\{#MyAppName} - Manuale (PDF)"; Filename: "{app}\Manuale_SDR_Multimode_Decoder.pdf"; Languages: italian
+Name: "{autoprograms}\{#MyAppName} - Manual (PDF, English)"; Filename: "{app}\Manual_SDR_Multimode_Decoder_EN.pdf"; Languages: italian
+Name: "{autoprograms}\{#MyAppName} - Manual (PDF)"; Filename: "{app}\Manual_SDR_Multimode_Decoder_EN.pdf"; Languages: english
+Name: "{autoprograms}\{#MyAppName} - Manuale (PDF, italiano)"; Filename: "{app}\Manuale_SDR_Multimode_Decoder.pdf"; Languages: english
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; IconFilename: "{app}\icon.ico"; Tasks: desktopicon
 
 [Run]
@@ -57,7 +57,7 @@ Filename: "{app}\{#MyAppExe}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; F
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#MyAppName}"""; Flags: runhidden; RunOnceId: "DelFirewallRule"
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{userappdata}\FlexMultimodeDecoder"; Check: not UpdateInProgress
+Type: filesandordirs; Name: "{userappdata}\SDRMultimodeDecoder"; Check: not UpdateInProgress
 
 [Code]
 { /UPDATE: aggiornamento lanciato dal programma. La versione precedente viene disinstallata (in silenzio) prima di installare la nuova;
@@ -77,7 +77,7 @@ var
   RC: Integer;
 begin
   Result := True;
-  if RegQueryStringValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E3B5C2A-91D4-4F6E-8A17-C4B2D9E05F68}_is1',
+  if RegQueryStringValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{59CAF567-2255-4F60-A00D-11EBCE2FD2AA}_is1',
                          'UninstallString', U) then
   begin
     U := RemoveQuotes(U);

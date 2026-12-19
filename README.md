@@ -1,4 +1,4 @@
-# Flex Multimode Decoder (Flex MM Dec v. 1.10 beta)
+# SDR Multimode Decoder (SDR MM Dec v. 1.0)
 
 Decodificatore multimodo e skimmer per radio **FlexRadio serie 6000/8000**, tramite **SmartSDR API** (TCP 4992) e flusso **DAX IQ** (VITA-49 su UDP, fino a 192 kHz). Riceve in HF e 6 m.
 È la versione per Flex di [SDRConnect MM Decoder](https://github.com/IU4JNR/MMSKM).
@@ -6,7 +6,7 @@ Decodificatore multimodo e skimmer per radio **FlexRadio serie 6000/8000**, tram
 > **Software gratuito.** Questo programma è e resterà gratuito; la donazione (pulsante *Buy me a coffee*) è del tutto volontaria e serve solo a incentivare lo sviluppo.
 > *This software is and will always remain free; donating is voluntary and only encourages development.*
 
-Manuale e guida in linea in **italiano e inglese** (`docs/Manuale_Flex_Multimode_Decoder.pdf`, `docs/Manual_Flex_Multimode_Decoder_EN.pdf`).
+Manuale e guida in linea in **italiano e inglese** (`docs/Manuale_SDR_Multimode_Decoder.pdf`, `docs/Manual_SDR_Multimode_Decoder_EN.pdf`).
 
 ## Cosa fa
 
@@ -20,7 +20,7 @@ Manuale e guida in linea in **italiano e inglese** (`docs/Manuale_Flex_Multimode
 ## Uso
 
 1. Avvia SmartSDR (o Maestro) con almeno uno slice aperto.
-2. Avvia Flex Multimode Decoder, premi **Cerca** (o scrivi l'IP della radio) e **Connetti**. Il flusso DAX IQ viene creato in automatico.
+2. Avvia SDR Multimode Decoder, premi **Cerca** (o scrivi l'IP della radio) e **Connetti**. Il flusso DAX IQ viene creato in automatico.
 3. Consenti l'app nel firewall di Windows (UDP in ingresso): l'installer lo propone.
 
 ## Non disponibile (rispetto a SDRConnect MM Decoder)
@@ -33,7 +33,7 @@ Il percorso radio è provato con una radio SmartSDR **simulata** (TCP + VITA-49)
 
 ## Compilazione
 
-`build.bat` (Python 3.10+ e Inno Setup 6) oppure il workflow GitHub *Build Flex Multimode Decoder* (Actions → Run workflow, tag `v1.10-beta`), che crea la release con l'installer e i manuali.
+`build.bat` (Python 3.10+ e Inno Setup 6) oppure il workflow GitHub *Build SDR Multimode Decoder* (Actions → Run workflow, tag `v1.10-beta`), che crea la release con l'installer e i manuali.
 
 ---
 
@@ -43,7 +43,12 @@ Multimode decoder and skimmer for **FlexRadio 6000/8000** radios over the **Smar
 
 **Free software, voluntary donation** — this software is and will remain free; the *Buy me a coffee* button is entirely optional.
 
-## Collegamento e aggiornamenti (1.10 beta)
+## Collegamento e aggiornamenti (v. 1.0)
 - All'avvio un popup (nella lingua dell'installazione) chiede se collegarsi con **SmartSDR**, **AetherSDR** o **TCI**.
 - All'avvio il programma cerca su GitHub una release più recente: se c'è compare il pulsante **Aggiorna**, che scarica l'installer, disinstalla la versione precedente e installa la nuova (impostazioni conservate).
 - Il collegamento TCI è provato solo con un server simulato, non con un AetherSDR reale.
+
+## Registrazione / Registration (v. 1.0)
+- **IT** – Il programma è **gratuito** (donazione volontaria, nessun vantaggio per chi dona). Per la piena funzionalità richiede una **registrazione gratuita**: menu *Registrazione…* → *Richiedi il codice via email* (iu4jnr@gmail.com) → incolla il codice ricevuto. Senza codice funziona 30 minuti a ogni avvio (avviso dopo 20), poi si blocca e va riavviato. Il codice è legato all'hardware: se cambi computer o componenti principali serve una nuova registrazione. Le versioni beta non richiedono codice.
+- **EN** – The program is **free** (voluntary donation, no advantage for donors). Full functionality requires a **free registration**: *Registration…* → *Request the code by email* → paste the code received. Without a code it works 30 minutes at every start (notice after 20), then stops and must be restarted. The code is tied to the hardware: a new computer or main components need a new registration. Beta versions need no code.
+- **Generatore (solo autore)**: `tools/license_generator.py` (finestra grafica; `genkey` crea la coppia di chiavi, `issue` emette un codice e lo registra in `licenses.csv`). La chiave privata `*.key` non va mai nel repository (è nel `.gitignore`); il programma contiene solo la chiave pubblica (`flexcw/license_pub.py`). Il workflow produce anche `SDRMMD_LicenseGenerator.exe` come artefatto (non incluso nell'installer né nella release).

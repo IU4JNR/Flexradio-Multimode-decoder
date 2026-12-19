@@ -68,7 +68,7 @@ class Controller:
         radio.connect()
         self.radio = radio
         log(f"Connesso a {ip} (SmartSDR API v{radio.version})")
-        radio.command("client program FlexMultimodeDecoder")
+        radio.command("client program SDRMultimodeDecoder")
         radio.command("sub pan all")
         radio.command("sub slice all")
         self._wait_pans(3.0)
@@ -228,7 +228,7 @@ class Controller:
                      "che supporti IQ (iq_start) e che la porta sia raggiungibile.")
         else:
             self.log("Diagnostica: NESSUN pacchetto IQ ricevuto. Controlla il firewall di "
-                     "Windows (UDP in ingresso per FlexMultimodeDecoder.exe), che DAX IQ sia abilitato "
+                     "Windows (UDP in ingresso per SDRMultimodeDecoder.exe), che DAX IQ sia abilitato "
                      "e che PC e radio siano sulla stessa rete.")
 
     def _watchdog_dsp(self):
@@ -591,7 +591,7 @@ class Controller:
             try:
                 sp["_ev"] = self.radio.send(
                     f"spot add rx_freq={sp['freq_khz']/1000:.6f} callsign={sp['call']} mode={_flex_mode(sp.get('mode', 'CW'))} "
-                    f"source=FlexMultimodeDecoder spotter_callsign={f(self.cfg.my_call)} "
+                    f"source=SDRMultimodeDecoder spotter_callsign={f(self.cfg.my_call)} "
                     f"comment={f('%d dB %d %s' % (sp['snr'], sp['wpm'], 'WPM' if sp.get('mode', 'CW') in ('CW', 'NDB') else 'Bd'))} "
                     f"timestamp={int(sp['heard'])} lifetime_seconds={life}")
             except Exception as e:

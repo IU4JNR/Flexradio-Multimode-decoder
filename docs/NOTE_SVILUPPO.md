@@ -1,4 +1,4 @@
-# Note di sviluppo - Flex Multimode Decoder
+# Note di sviluppo - SDR Multimode Decoder
 
 Derivato da SDRConnect MM Decoder 1.9.2 (IU4JNR/MMSKM): stessi motori (`dsp.py`, `wide.py`, `wspr.py`, `packet.py`, `helpwin.py`, ...) ma
 con il controller Flex (`flexcw/app.py`, `flexapi.py`, `vita.py`) al posto del client WebSocket SDRconnect.

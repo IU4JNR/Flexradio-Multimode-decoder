@@ -241,7 +241,7 @@ class ClusterServer:
 
     def _client(self, c):
         try:
-            c.sendall(b"Flex Multimode Decoder cluster\r\nlogin: ")
+            c.sendall(b"SDR Multimode Decoder cluster\r\nlogin: ")
             f = c.makefile("rb")
             call = f.readline().decode(errors="ignore").strip() or "USER"
             c.sendall(f"Hello {call}, benvenuto.\r\n{self.mycall} de FLEXCW >\r\n".encode())

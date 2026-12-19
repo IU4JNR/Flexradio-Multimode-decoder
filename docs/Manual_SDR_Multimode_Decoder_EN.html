@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Flex Multimode Decoder 1.0 - Manual</title>
+<title>SDR Multimode Decoder 1.0 - Manual</title>
 <style>
 :root{--ink:#1b2430;--mut:#5b6877;--line:#d9e0e8;--acc:#1f6feb}
 *{box-sizing:border-box}
@@ -40,13 +40,21 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 <body><div class="page">
 
 <header class="cover">
-<h1>Flex Multimode Decoder</h1>
+<h1>SDR Multimode Decoder</h1>
 <p>Multimode skimmer for FlexRadio (SmartSDR API, DAX IQ): CW, RTTY, PSK, AMTOR/NAVTEX, PACTOR, WSPR and HF Packet</p>
 <span class="ver">Manual · version 1.0</span>
 </header>
 
 <div class="tip box"><b class="t">Free software · voluntary donation</b>
 <p>This software <b>is and will always remain free</b>. Donating is entirely <b>voluntary</b>: it is only a way to encourage further development. The <b>Buy me a coffee</b> button at the top right opens the author's PayPal page. Thank you and 73!</p></div>
+<div class="box warn"><b class="t">Free registration · what is needed for full functionality</b>
+<p>SDR Multimode Decoder is and remains <b>free</b>. For full functionality it requires a <b>free registration</b>, which lets the author know how widely the software is distributed and used. Those who do not donate have no limitation.</p>
+<ul>
+<li><b>How to register:</b> <b>Registration…</b> button (top right) → <b>Request the code by email</b> (the program prepares the message to iu4jnr@gmail.com with your hardware code; callsign and name are optional) → when you receive the <b>activation code</b>, paste it and press <b>Activate</b>.</li>
+<li><b>Without registration:</b> the program works for <b>30 minutes</b> at every start; after <b>20 minutes</b> a notice shows the remaining time (10 minutes); when it expires the program <b>stops</b> and must be restarted (or you register).</li>
+<li><b>The code is tied to the hardware:</b> if you change computer or main components (motherboard, processor) or reinstall Windows, a <b>new registration</b> is required.</li>
+<li><b>Privacy:</b> the author only receives what you send with the request (hardware code, an anonymous fingerprint, and optionally callsign and name); it is used only for statistics and you can ask for its deletion by writing to the same address.</li>
+</ul></div>
 
 <div class="box note"><b class="t">How to read this manual</b>
 <p>Five kinds of boxes guide you: <b style="color:#1257c4">blue = note</b>, <b style="color:#16793b">green = tip</b>,
@@ -80,7 +88,7 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 <p>The IQ stream arrives from the radio as <b>incoming UDP</b>. The installer offers the task “Allow the app through Windows Firewall” (private and domain profiles): keep it enabled. If the Log says “NESSUN dato IQ ricevuto” (no IQ data), check the firewall.</p></div>
 <p>After connecting, the <b>Log</b> shows the radio version, the panadapter in use and the active <code>dax_iq</code> stream.</p>
 <div class="note box"><b class="t">Note · settings folder and spots</b>
-<p>Settings are stored in <code>%APPDATA%\FlexMultimodeDecoder\config.json</code>. Decoded spots are sent to the <b>SmartSDR panadapter</b> (<code>spot add</code> command, source FlexMultimodeDecoder; can be switched off in Settings) and are also available on the telnet cluster (port 7300) and in the ADIF/CSV export.</p></div>
+<p>Settings are stored in <code>%APPDATA%\SDRMultimodeDecoder\config.json</code>. Decoded spots are sent to the <b>SmartSDR panadapter</b> (<code>spot add</code> command, source SDRMultimodeDecoder; can be switched off in Settings) and are also available on the telnet cluster (port 7300) and in the ADIF/CSV export.</p></div>
 <h2 id="s2">2. The main window</h2>
 <div class="new box"><b class="t">Online help</b>
 <p>The <b>Help</b> button opens a Windows-style help: a <b>Contents</b> tree, an analytic <b>Index</b> and <b>Search</b> on the left, topics with coloured boxes on the right, Back/Forward buttons and "Open the PDF manual". The language (Italian / English) can be switched in the help window.</p></div>
@@ -261,7 +269,7 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 <tr><td>RTTY baud</td><td>Automatic or fixed.</td></tr>
 </table>
 <h2 id="s13">13. Frequently asked problems</h2>
-<div class="warn box"><b class="t">“NESSUN dato IQ ricevuto”</b><p>Check the Windows firewall (incoming UDP for FlexMultimodeDecoder.exe), that PC and radio are on the same network and that SmartSDR has at least one panadapter. The Log shows the IP and UDP port in use.</p></div>
+<div class="warn box"><b class="t">“NESSUN dato IQ ricevuto”</b><p>Check the Windows firewall (incoming UDP for SDRMultimodeDecoder.exe), that PC and radio are on the same network and that SmartSDR has at least one panadapter. The Log shows the IP and UDP port in use.</p></div>
 <div class="warn box"><b class="t">The radio is not found with “Cerca”</b><p>Type the IP by hand in the Radio field. With a remote radio or VPN, UDP discovery does not pass: you need an IP reachable on TCP port 4992.</p></div>
 <div class="warn box"><b class="t">“Elaborazione in ritardo… scartati X campioni”</b><p>The PC cannot keep up: lower the DAX IQ rate or disable some modes.</p></div>
 <div class="tip box"><b class="t">Strong signals but no decoding</b><p>Try another filter in the toolbar (wider if the signal drifts), check that the mode is enabled in the Modi menu and that the signal is inside the bandplan. The triangle colour tells whether the channel exists (white) or is decoded (green). Copy the Log if the problem persists.</p></div>
@@ -270,6 +278,7 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 <h2 id="s14">14. Version history</h2>
 <table>
 <tr><th>Version</th><th>What's new</th></tr>
+<tr><td><b>1.0</b></td><td>First non-beta version, with the new name <b>SDR Multimode Decoder</b>. Free registration (hardware code + activation code sent by the author): without a code the program works for 30 minutes at every start (notice after 20), then stops; the code is tied to the hardware. Disclaimer at startup in the installation language. Includes all the features of the previous beta versions (RTTY with automatic shift, PSK31/63, AFC, TCI/AetherSDR, connection choice popup, update from GitHub).</td></tr>
 <tr><td><b>1.10 beta</b></td><td>Startup popup (in the installation language) to choose the connection: SmartSDR, AetherSDR or TCI. New TCI connection (WebSocket, IQ, tuning with mode change, spots) verified only with a simulated server. Manuals and help in Italian and English included in the installer package. Automatic check for new GitHub releases with an Update button (uninstalls the previous version and installs the new one).</td></tr>
 <tr><td><b>1.09 beta</b></td><td>RTTY: shift chosen automatically (170, 425, 450 and 850 Hz; tried during the first seconds and then fixed), so weather stations on 450 Hz such as DDK9 (10100.8 kHz, 50 baud) work too. 30 m digital plan widened to 10100–10150 kHz; with GEN HF only the whole 0–30 MHz range applies, no digital band plan. PSK31/PSK63 recognised also where CW and digital overlap (the signal used to be taken for CW). AFC: RTTY with fine measurement of the two tones (about ±5 Hz, re-lock after a 90 Hz jump in about 1 s), CW ignores the key-up gaps. Decoder window: no more phantom CW channel on RTTY/PSK signals and the title shows the real mode.</td></tr>
 <tr><td><b>1.08 beta</b></td><td>RTTY: automatic polarity (mark on the high or low tone); before, only mark-low signals were decoded; faster baud choice in ambiguous cases (45.45 / 50). Clicking a spot in Spot DX, on the panadapter or in the menu now also sets the slice mode (CW, RTTY, DIGU for PSK/PACTOR/packet), not only the frequency. Decoding uses the DAX IQ stream and does not depend on the mode selected on the slice.</td></tr>
@@ -280,9 +289,9 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 <tr><td><b>1.03 beta</b></td><td>Band change from SmartSDR: the interface refresh loop can no longer stop (internal errors are written to the Log), the panadapter and cursor stay alive while re-centring; the Log reports if the IQ stream stalls.</td></tr>
 <tr><td><b>1.02 beta</b></td><td>Clicking a callsign on the panadapter highlights (in green) its row in Spot DX and scrolls it into view; new <b>Dist km</b> column (great-circle distance from your locator to the country).</td></tr>
 <tr><td><b>1.01 beta</b></td><td>Clicking a frequency (SmartSDR may re-centre the panadapter) no longer clears the decoded channels and callsigns.</td></tr>
-<tr><td><b>1.0 beta</b></td><td>First release of Flex Multimode Decoder: the same features as SDRConnect MM Decoder 1.9.2 that apply to a Flex (HF and 6 m) over SmartSDR API / DAX IQ: CW, RTTY, PSK31/63, AMTOR/SITOR and NAVTEX, PACTOR, WSPR, 300 baud HF Packet; automatic mode recognition; spots on the radio panadapter; Spot DX with flag, Mode and bearing (Dir °); customizable decoder windows; Italian and English online help; PDF manual.</td></tr>
+<tr><td><b>1.0 beta</b></td><td>First release of SDR Multimode Decoder: the same features as SDRConnect MM Decoder 1.9.2 that apply to a Flex (HF and 6 m) over SmartSDR API / DAX IQ: CW, RTTY, PSK31/63, AMTOR/SITOR and NAVTEX, PACTOR, WSPR, 300 baud HF Packet; automatic mode recognition; spots on the radio panadapter; Spot DX with flag, Mode and bearing (Dir °); customizable decoder windows; Italian and English online help; PDF manual.</td></tr>
 </table>
 <div class="note box"><b class="t">Numbering</b><p>X.Y = major release, X.Y.n = small changes.</p></div>
 <div class="tip box"><b class="t">Free software · voluntary donation</b><p>This software is and will remain <b>free</b>. If you find it useful, the <b>Buy me a coffee</b> button at the top right opens the author's PayPal page: the donation is <b>voluntary</b> and only meant to encourage development. Thank you and 73!</p></div>
-<footer>Flex Multimode Decoder · IU4JNR project · github.com/IU4JNR/Flexradio-Multimode-decoder</footer>
+<footer>SDR Multimode Decoder · IU4JNR project · github.com/IU4JNR/SDR-MultiMode-decoder</footer>
 </div></body></html>

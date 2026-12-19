@@ -383,7 +383,7 @@ class Dxcc:
         dest = dest or os.path.join(config_dir(), "cty.dat")
         for u in urls:
             try:
-                req = urllib.request.Request(u, headers={"User-Agent": "FlexMultimodeDecoder"})
+                req = urllib.request.Request(u, headers={"User-Agent": "SDRMultimodeDecoder"})
                 with urllib.request.urlopen(req, timeout=timeout) as r:
                     data = r.read()
                 if len(data) < 50000:

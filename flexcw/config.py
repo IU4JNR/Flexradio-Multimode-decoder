@@ -6,7 +6,7 @@ from .bands import default_plan, default_dig_plan, clean_plan, MODES
 
 def config_dir():
     base = os.environ.get("APPDATA") or os.path.expanduser("~")
-    d = os.path.join(base, "FlexMultimodeDecoder")
+    d = os.path.join(base, "SDRMultimodeDecoder")
     os.makedirs(d, exist_ok=True)
     return d
 

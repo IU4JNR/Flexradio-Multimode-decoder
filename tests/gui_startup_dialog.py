@@ -46,7 +46,7 @@ os.environ["FMD_NO_STARTUP_DIALOG"] = "1"
 i18n.read_install_lang = lambda: "it"
 app = App("flex"); app.update()
 assert not app.btn_update.winfo_ismapped()
-fake = {"tag_name": "v99.0-beta", "assets": [{"browser_download_url": updater.ALLOWED_PREFIX + "v99.0-beta/x.exe"}], "html_url": "u", "body": ""}
+fake = {"tag_name": "v99.0", "assets": [{"browser_download_url": updater.ALLOWED_PREFIX + "v99.0/x.exe"}], "html_url": "u", "body": ""}
 app._check_update_async(lambda url: fake)
 import time
 t0 = time.time()
@@ -54,7 +54,7 @@ while not app._update_info and time.time() - t0 < 5:
     app.update(); time.sleep(0.1)
     app._tick_body()
 app.update()
-assert app._update_info and app._update_info["version"] == "99.00", app._update_info
-assert app.btn_update.winfo_ismapped() and "99.00" in app.btn_update.cget("text")
+assert app._update_info and app._update_info["version"] == "99.0", app._update_info
+assert app.btn_update.winfo_ismapped() and "99.0" in app.btn_update.cget("text")
 app.destroy()
 print("ok update button")

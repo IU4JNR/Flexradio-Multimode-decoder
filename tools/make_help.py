@@ -6,7 +6,7 @@ import sys
 from html.parser import HTMLParser
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-JOBS = (("Manuale_Flex_Multimode_Decoder.html", "helpdata.py"), ("Manual_Flex_Multimode_Decoder_EN.html", "helpdata_en.py"))
+JOBS = (("Manuale_SDR_Multimode_Decoder.html", "helpdata.py"), ("Manual_SDR_Multimode_Decoder_EN.html", "helpdata_en.py"))
 
 
 class P(HTMLParser):

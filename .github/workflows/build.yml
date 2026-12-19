@@ -1,4 +1,4 @@
-name: Build Flex Multimode Decoder
+name: Build SDR Multimode Decoder
 
 on:
   push:
@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag della release (es. v1.10-beta): se non esiste viene creata e il Setup.exe viene allegato. Vuoto = solo artefatto."
+        description: "Tag della release (es. v1.0): se non esiste viene creata e il Setup.exe viene allegato. Vuoto = solo artefatto."
         required: false
-        default: "v1.10-beta"
+        default: "v1.0"
 
 permissions:
   contents: write
@@ -32,29 +32,37 @@ jobs:
         env:
           PYTHONPATH: .
         run: |
-          foreach ($t in "test_dsp","test_digital","test_api","test_features","test_rbn","test_bands_wide","test_wide","test_afc","test_qrn","test_master_similar","test_spur","test_wspr","test_hfpacket","test_navtex","test_recenter","test_ndb","test_tci","test_update") {
+          foreach ($t in "test_dsp","test_digital","test_api","test_features","test_rbn","test_bands_wide","test_wide","test_afc","test_qrn","test_master_similar","test_spur","test_wspr","test_hfpacket","test_navtex","test_recenter","test_ndb","test_tci","test_update","test_license") {
             python -X utf8 -u "tests/$t.py"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
       - name: Build app with PyInstaller
-        run: pyinstaller --noconfirm --windowed --name FlexMultimodeDecoder --icon assets/icon.ico --collect-submodules flexcw FlexMultimodeDecoder.py
+        run: pyinstaller --noconfirm --windowed --name SDRMultimodeDecoder --icon assets/icon.ico --collect-submodules flexcw SDRMultimodeDecoder.py
+
+      - name: Build license generator (author only, not released)
+        run: pyinstaller --noconfirm --onefile --windowed --name SDRMMD_LicenseGenerator --paths . tools/license_generator.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SDRMMD-LicenseGenerator
+          path: dist/SDRMMD_LicenseGenerator.exe
 
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
 
       - name: Build installer
-        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\FlexMultimodeDecoder.iss'
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\SDRMultimodeDecoder.iss'
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FlexMultimodeDecoder-Setup
+          name: SDRMultimodeDecoder-Setup
           path: |
-            dist/Flex MM Dec v. 1.10 beta.exe
-            docs/Manuale_Flex_Multimode_Decoder.pdf
-            docs/Manuale_Flex_Multimode_Decoder.html
-            docs/Manual_Flex_Multimode_Decoder_EN.pdf
-            docs/Manual_Flex_Multimode_Decoder_EN.html
+            dist/SDR MM Dec v. 1.0.exe
+            docs/Manuale_SDR_Multimode_Decoder.pdf
+            docs/Manuale_SDR_Multimode_Decoder.html
+            docs/Manual_SDR_Multimode_Decoder_EN.pdf
+            docs/Manual_SDR_Multimode_Decoder_EN.html
 
       - name: Attach installer to the release
         if: ${{ inputs.tag != '' || startsWith(github.ref, 'refs/tags/') }}
@@ -63,9 +71,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          $f = Get-ChildItem "dist/Flex MM Dec v. 1.10 beta.exe" | Select-Object -First 1
+          $f = Get-ChildItem "dist/SDR MM Dec v. 1.0.exe" | Select-Object -First 1
           $env:TAG = ($env:TAG.Trim() -replace "[^A-Za-z0-9._-]+", "-").Trim("-")   # un tag non puo' contenere spazi
           gh release view $env:TAG *> $null
-          if ($LASTEXITCODE -ne 0) { gh release create $env:TAG --target $env:GITHUB_SHA --title "Flex MM Dec v. 1.10 beta" --notes "Flex MM Dec v. 1.10 beta - installer per Windows 10/11 (x64). Per radio FlexRadio 6000/8000 con SmartSDR API (DAX IQ). Allegati: manuale illustrato (PDF e HTML, italiano e inglese)." }
+          if ($LASTEXITCODE -ne 0) { gh release create $env:TAG --target $env:GITHUB_SHA --title "SDR MM Dec v. 1.0" --notes "SDR MM Dec v. 1.0 - installer per Windows 10/11 (x64). Per radio FlexRadio 6000/8000 con SmartSDR API (DAX IQ). Allegati: manuale illustrato (PDF e HTML, italiano e inglese)." }
           gh release upload $env:TAG $f.FullName --clobber
-          gh release upload $env:TAG docs/Manuale_Flex_Multimode_Decoder.pdf docs/Manuale_Flex_Multimode_Decoder.html docs/Manual_Flex_Multimode_Decoder_EN.pdf docs/Manual_Flex_Multimode_Decoder_EN.html --clobber
+          gh release upload $env:TAG docs/Manuale_SDR_Multimode_Decoder.pdf docs/Manuale_SDR_Multimode_Decoder.html docs/Manual_SDR_Multimode_Decoder_EN.pdf docs/Manual_SDR_Multimode_Decoder_EN.html --clobber
