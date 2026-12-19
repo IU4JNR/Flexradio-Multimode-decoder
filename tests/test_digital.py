@@ -391,6 +391,87 @@ def test_engine_rtty_fine_afc_and_window_pin():
         eng.unpin(ch[0].id)
 
 
+def test_engine_rtty_wide_shift_ddk9():
+    """DDK9 (10100,8 kHz, 50 baud, shift 450 Hz) e altri shift (850 Hz), nei due versi dei toni."""
+    import test_digital as T
+    orig = T.rtty_iq
+    try:
+        for shift, rev in ((450.0, False), (450.0, True), (850.0, False)):
+            T.rtty_iq = lambda t, b, fs, o, shift=shift, rev=rev, **k: orig(t, b, fs, o, shift=shift, reverse=rev)
+            cfg = _cfg(mode_rtty=True, mode_cw=True)
+            eng, spots = _engine_run([("rtty", -24200.0, 50.0, "WETTER DWD OFFENBACH 1018 HPA NNW 5 BFT 12 GRAD", 1.0)],
+                                     cfg, secs=40, center=10_125_000)
+            ch = [c for c in eng.channels.values() if c.mode != "CW"]
+            assert len(ch) == 1, (shift, rev, [c.mode for c in eng.channels.values()])
+            assert "OFFENBACH 1018 HPA" in " ".join(ch[0].raw.split()), (shift, rev, ch[0].raw[-80:])
+            assert abs(ch[0].freq - 10_100_800) < 10.0, ch[0].freq
+            assert ch[0].mode_label == "RTTY 50", ch[0].mode_label
+    finally:
+        T.rtty_iq = orig
+
+
+def test_two_cw_stations_450hz_apart_are_not_rtty():
+    from test_dsp import keying
+    cfg = _cfg(mode_rtty=True, mode_cw=True)
+    cfg.bandplan_dig["30m"] = [10100.0, 10150.0]
+    fs, secs = 192000, 30
+    n = fs * secs
+    rng = np.random.default_rng(2)
+    x = (rng.normal(size=n) + 1j * rng.normal(size=n)).astype(np.complex64) * (0.3 / np.sqrt(2))
+    t = np.arange(n) / fs
+    for off, txt, wpm in ((-24200.0, "CQ CQ DE I3ABC I3ABC K ", 20), (-23750.0, "TEST DE DL1XYZ DL1XYZ 599 ", 17)):
+        y = keying(txt * 40, wpm, fs)[:n]
+        x[:len(y)] += (y * np.exp(2j * np.pi * off * t[:len(y)])).astype(np.complex64)
+    from flexcw.dsp import SkimmerEngine
+    from flexcw.spots import SpotManager
+    from flexcw.bands import all_ranges
+    spots = []
+    sm = SpotManager(cfg, spots.append)
+    eng = SkimmerEngine(fs, 10_125_000, cfg, sm.on_word)
+    cw, dig, _ = all_ranges(cfg, 10_125_000, fs)
+    eng.set_center(10_125_000, cw, dig)
+    x = (x * 1e-4).astype(np.complex64)
+    seen_rtty = False
+    for i in range(0, n, 4800):
+        eng.feed(x[i:i + 4800])
+        eng.process_pending()
+        seen_rtty = seen_rtty or any(c.mode == "RTTY" for c in eng.channels.values())
+    assert not seen_rtty, "due stazioni CW a 450 Hz sono state scambiate per RTTY"
+    assert {s["call"] for s in spots} >= {"I3ABC", "DL1XYZ"}, [s["call"] for s in spots]
+
+
+def test_config_migrates_30m_digital_plan():
+    from flexcw.config import Config
+    c = Config()
+    assert c.bandplan_dig["30m"] == [10100.0, 10150.0]
+
+
+def test_shift_is_chosen_automatically_and_gen_hf_has_no_digital_plan():
+    for shift in (425.0, 450.0):
+        d = RttyDecoder(FS, "auto", shift=450.0 if shift == 425.0 else 425.0)       # partenza con lo shift sbagliato
+        x = rtty_iq(TEXT * 3, 50.0, FS, 0.0, shift=shift)
+        run(d, x)
+        assert d.shift == shift and d.shift_fixed, (shift, d.shift)
+    from flexcw.config import Config
+    from flexcw.bands import all_ranges
+    c = Config()
+    c.wide_band = "GEN HF"
+    c.bandplan_dig["30m"] = [10130.0, 10150.0]               # piano digitale delle bande: in GEN HF non conta
+    cw, dig, _ = all_ranges(c, 10_125_000, 192000)
+    assert dig and dig[0][0] <= 10_029_000 and dig[-1][1] >= 10_221_000, dig
+    assert cw and cw[0][0] <= 10_029_000 and cw[-1][1] >= 10_221_000, cw
+
+
+def test_psk31_inside_cw_zone_is_decoded():
+    """40 m: CW (7000-7070) e digitale (7035-7060) si sovrappongono; col riconoscimento automatico il PSK31 va decodificato."""
+    for auto in (True, False):
+        cfg = _cfg(mode_cw=True, mode_psk31=True, mode_psk63=True, mode_rtty=True, mode_auto=auto)
+        eng, spots = _engine_run([("psk", -3000, 31.25, "CQ CQ DE JA1QRS JA1QRS K", 1.0)], cfg, secs=45, center=7_038_300)
+        got = {s["call"]: s for s in spots}
+        assert "JA1QRS" in got and got["JA1QRS"]["mode"] == "PSK31", (auto, spots, [(c.mode, c.freq) for c in eng.channels.values()])
+        assert abs(got["JA1QRS"]["freq_khz"] - 7035.3) < 0.2, got["JA1QRS"]
+
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
 if __name__ == "__main__":
     for t in TESTS:

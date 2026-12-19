@@ -5,7 +5,7 @@ import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 from .morse import KeyDecoder
 from .lexicon import split_word
-from .digital import Ddc, RttyDecoder, PskMulti, FskMulti, plausible
+from .digital import Ddc, RttyDecoder, PskMulti, FskMulti, plausible, RTTY_SHIFTS
 
 SPUR_S = 3.0              # portante CW sempre accesa per piu' di cosi' = segnale spurio
 AFC_GAIN = 0.35          # guadagno del filtro AFC per ogni stima valida (100 ms)
@@ -56,8 +56,11 @@ class Channel:
         self.nch = 0             # caratteri plausibili decodificati
         self.since = t
         self.call_hits = {}      # nominativi decodificati su questo canale -> quante volte
+        self.shift = RTTY_SEP_HZ  # shift RTTY (Hz)
         self.dfreq = None        # frequenza del DDC (RTTY con AFC fine); la frequenza mostrata e' dfreq + scostamento misurato
         self.pinned = False      # canale aperto a mano (finestra di decodifica): non scade e non viene scartato
+        self.duty = 0.5          # frazione (EMA) di frame con il tasto 'giu'' (PSK: quasi sempre)
+        self.duty_n = 0
         self.on_since = None     # da quando la portante e' sempre accesa (spur senza manipolazione)
 
     @property
@@ -329,6 +332,7 @@ class SkimmerEngine:
 
     def _update(self, P):
         P, blanked = self._blank_impulses(P)
+        self._Pcur = P
         if blanked:
             return                                       # blocco travolto da un disturbo: niente rilevamento ne' decodifica
         avgp = P.mean(axis=0)
@@ -495,11 +499,21 @@ class SkimmerEngine:
                 if ch.on_since is None:
                     ch.on_since = self.clock
                 elif self.clock - ch.on_since > SPUR_S and not ch.pinned:     # segnale spurio / battimento: non e' CW
+                    self._maybe_psk(ch)
                     self.ignored[ch.bin] = self.clock + 120.0
                     self.dead.add(ch.id)
                     continue
             else:
                 ch.on_since = None
+            # PSK31/63: portante stretta quasi sempre accesa (le inversioni di fase abbassano appena l'inviluppo)
+            ch.duty = 0.95 * ch.duty + 0.05 * float((a > tlo).mean())
+            ch.duty_n = ch.duty_n + 1 if ch.duty > 0.92 else 0
+            if ch.duty_n >= 40 and not ch.pinned:                     # ~4 s di fila
+                self._maybe_psk(ch)
+                if any(c.mode == "PSK" and abs(c.bin - ch.bin) <= 2 for c in self.channels.values()):
+                    self.dead.add(ch.id)
+                    continue
+                ch.duty_n = 0
             txt = ch.dec.feed(a.tolist(), thi, tlo)
             if txt:
                 self._text(ch, txt)
@@ -608,35 +622,47 @@ class SkimmerEngine:
                    for c in self.channels.values()):
                 continue
             pair = None
+            shift = RTTY_SEP_HZ
             if fsk:
-                for k in (int(np.floor(sep)), int(np.ceil(sep))):
-                    q = b + k
-                    if q + 2 >= N or not self.valid_dig[q]:
-                        continue
-                    r = a[q] / max(a[b], 1e-30)
-                    if (a[q] / nf[q] > 0.5 * thr and 0.2 < r < 5.0 and a[q] >= a[q - 1] and a[q] >= a[q + 1]
-                            and a[b + 1:q].min() < 0.8 * min(a[b], a[q])):
-                        pair = q
+                for S in RTTY_SHIFTS:
+                    if S != RTTY_SEP_HZ and not rtty:
+                        continue                       # AMTOR e PACTOR solo a 170 Hz
+                    for k in (int(np.floor(S / self.df)), int(np.ceil(S / self.df))):
+                        q = b + k
+                        if q + 2 >= N or not self.valid_dig[q]:
+                            continue
+                        r = a[q] / max(a[b], 1e-30)
+                        if (a[q] / nf[q] > 0.5 * thr and 0.2 < r < 5.0 and a[q] >= a[q - 1] and a[q] >= a[q + 1]
+                                and a[b + 1:q].min() < 0.8 * min(a[b], a[q])):
+                            pair = q
+                            shift = S
+                            break
+                    if pair is not None:
+                        f1, f2 = self._frac(a, b), self._frac(a, pair)
+                        sep = (f2 - f1) * self.df
+                        shift = min(RTTY_SHIFTS, key=lambda x: abs(x - sep))
+                        if abs(sep - shift) > (40.0 if shift == RTTY_SEP_HZ else 30.0):
+                            pair = None
+                            continue
                         break
-            if pair is not None:
-                f1, f2 = self._frac(a, b), self._frac(a, pair)
-                if abs((f2 - f1) * self.df - RTTY_SEP_HZ) > 40.0:
-                    pair = None
+            if pair is not None and shift >= 300.0 and not self._anticorrelated(b, pair, t):
+                continue                               # shift largo: due CW vicini non sono RTTY, i toni FSK si alternano
             if pair is not None:
                 if not self._confirm("rtty", b):
                     continue
                 ch = Channel(b, t)
                 ch.mode, ch.bin2 = "RTTY", pair
+                ch.shift = shift
                 ch.afc = 0.5 * (f1 + f2)
                 ch.freq = self.center + (ch.afc - N // 2) * self.df
                 ch.dfreq = ch.freq
                 ch.ddc = Ddc(self.fs)
                 baud = "auto" if getattr(self.cfg, "mode_auto", False) else getattr(self.cfg, "rtty_baud", "auto")
                 rev = bool(getattr(self.cfg, "rtty_reverse", False))
-                if amtor or pactor:
+                if (amtor or pactor) and shift == RTTY_SEP_HZ:
                     ch.dig = FskMulti(self.ddc_rate(ch.ddc), baud, rev, rtty, amtor, pactor)
                 else:
-                    ch.dig = RttyDecoder(self.ddc_rate(ch.ddc), baud, rev)
+                    ch.dig = RttyDecoder(self.ddc_rate(ch.ddc), baud, rev, shift)
                 ch.dec = ch.dig.stats
                 self.channels[ch.id] = ch
                 for cid in [i for i, c in self.channels.items() if c.mode == "CW" and b - 3 <= c.bin <= pair + 3]:
@@ -647,15 +673,62 @@ class SkimmerEngine:
                     continue
                 if not self._confirm("psk", b):
                     continue
-                bauds = tuple(x for x, on in ((31.25, p31), (62.5, p63)) if on)
-                ch = Channel(b, t)
-                ch.mode = "PSK"
-                ch.afc = self._frac(a, b)
-                ch.freq = self.center + (ch.afc - N // 2) * self.df
-                ch.ddc = Ddc(self.fs)
-                ch.dig = PskMulti(self.ddc_rate(ch.ddc), bauds)
-                ch.dec = ch.dig.stats
-                self.channels[ch.id] = ch
+                self._new_psk(b, a, t)
+
+    def _maybe_psk(self, ch):
+        """Una portante stretta sempre accesa dentro la zona digitale puo' essere un PSK31/PSK63 (non manipolato come il CW):
+        invece di scartarla, la si passa al decoder PSK."""
+        _, p31, p63, _, _ = self._dig_modes()
+        b = ch.bin
+        if not (p31 or p63) or self.avg is None or not (0 <= b < len(self.valid_dig)) or not self.valid_dig[b]:
+            return
+        if sum(1 for c in self.channels.values() if c.mode != "CW") >= MAX_DIG:
+            return
+        if any(c.mode != "CW" and c.bin - 2 <= b <= (c.bin2 if c.bin2 is not None else c.bin) + 2
+               for c in self.channels.values()):
+            return
+        self._new_psk(b, self.avg, self.clock)
+
+    def _new_psk(self, b, a, t):
+        """Apre un canale PSK31/PSK63 sul bin b (spettro mediato a)."""
+        _, p31, p63, _, _ = self._dig_modes()
+        bauds = tuple(x for x, on in ((31.25, p31), (62.5, p63)) if on)
+        if not bauds:
+            return None
+        ch = Channel(b, t)
+        ch.mode = "PSK"
+        ch.afc = self._frac(a, b)
+        ch.freq = self.center + (ch.afc - self.N // 2) * self.df
+        ch.ddc = Ddc(self.fs)
+        ch.dig = PskMulti(self.ddc_rate(ch.ddc), bauds)
+        ch.dec = ch.dig.stats
+        self.channels[ch.id] = ch
+        return ch
+
+    def _anticorrelated(self, b1, b2, t):
+        """True se le potenze dei due toni (frame da 5 ms dell'ultimo blocco) si alternano come in una FSK."""
+        P = getattr(self, "_Pcur", None)
+        if P is None or P.shape[0] < 8:
+            return False
+        x = P[:, b1 - 1:b1 + 2].sum(axis=1)
+        y = P[:, b2 - 1:b2 + 2].sum(axis=1)
+        if x.std() < 1e-30 or y.std() < 1e-30:
+            return False
+        m = np.maximum(x / max(float(np.percentile(x, 90)), 1e-30), y / max(float(np.percentile(y, 90)), 1e-30))
+        low = float((m < 0.2).mean())                  # frame in cui NESSUN tono e' acceso: in una FSK non ce ne sono
+        x = x - x.mean()
+        y = y - y.mean()
+        cur = np.array([float(x @ x), float(y @ y), float(x @ y), low]) / np.array([len(x), len(x), len(x), 1.0])
+        d = self.__dict__.setdefault("_pcorr", {})
+        for k in [k for k, v in d.items() if t - v[1] > 3.0]:
+            del d[k]
+        key = next((k for k in d if abs(k[0] - b1) <= 1 and abs(k[1] - b2) <= 1), (b1, b2))
+        e = d.get(key)
+        acc = cur if e is None else 0.85 * e[0] + 0.15 * cur          # covarianze mediate su ~1,5 s
+        n = 1 if e is None else e[2] + 1
+        d[key] = (acc, t, n)
+        r = acc[2] / max(float(np.sqrt(acc[0] * acc[1])), 1e-30)
+        return r < -0.6 and acc[3] < 0.05 and n >= 10
 
     def _rtty_fine(self, c):
         """AFC fine dell'RTTY: il decoder misura i due toni in banda base (~1 Hz) e il DDC li segue; lo spettro
@@ -675,7 +748,8 @@ class SkimmerEngine:
             c.dfreq += fo
             fo = c.dig.fine_offset() or 0.0
         c.freq = c.dfreq + fo
-        half = 0.5 * RTTY_SEP_HZ / self.df
+        c.shift = getattr(c.dig, "shift", c.shift)       # lo shift puo' essere stato corretto dal decoder
+        half = 0.5 * c.shift / self.df
         mid = (c.freq - self.center) / self.df + N // 2   # bin frazionario del centro
         c.afc = mid
         c.bin, c.bin2 = int(round(mid - half)), int(round(mid + half))

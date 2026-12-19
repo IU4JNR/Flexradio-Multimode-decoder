@@ -136,6 +136,11 @@ class Config:
                     setattr(c, fl.name, type(cur)(d[fl.name]))
             except Exception:
                 pass
+        try:                                             # dalla 1.09 i 30 m digitali partono da 10100 kHz (stazioni meteo come DDK9)
+            if [float(x) for x in c.bandplan_dig.get("30m", [])] == [10130.0, 10150.0]:
+                c.bandplan_dig["30m"] = [10100.0, 10150.0]
+        except Exception:
+            pass
         for k in ("acars", "vdl2", "rds", "packet"):     # decoder VHF/a banda larga: non disponibili con il DAX IQ (max 192 kHz)
             setattr(c, "mode_" + k, False)
         c.sanitize()

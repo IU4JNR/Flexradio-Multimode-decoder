@@ -119,18 +119,19 @@ def plausible(c):
 
 RTTY_BAUDS = {"45.45": 45.45, "50": 50.0, "75": 75.0, "100": 100.0}
 RTTY_SHIFT = 170.0
+RTTY_SHIFTS = (170.0, 425.0, 450.0, 850.0)     # shift usati in pratica (450 Hz: stazioni meteo come DDK9); 200 Hz e' PACTOR
 
 
 class _RttyOne:
     """Decoder RTTY asincrono 5N1 per un baud rate, su banda base centrata a meta' tra i due toni."""
 
-    def __init__(self, fs, baud, reverse):
+    def __init__(self, fs, baud, reverse, shift=RTTY_SHIFT):
         self.fs, self.baud = float(fs), float(baud)
         self.Tb = fs / baud
         self.L = max(4, int(round(self.Tb)))
         self.Ls = max(8, int(round(self.Tb / 2.5)))
         self.reverse = reverse
-        self.flo, self.fhi = -RTTY_SHIFT / 2, RTTY_SHIFT / 2     # frequenze dei due toni in banda base (Hz)
+        self.flo, self.fhi = -shift / 2, shift / 2     # frequenze dei due toni in banda base (Hz)
         self.ph_m = self.ph_s = 0.0
         self.n = 0                              # indice globale del primo campione del buffer
         self.d_full = np.zeros(0)
@@ -257,12 +258,13 @@ class RttyDecoder:
     che da' framing corretto (i trasmettitori in USB e in LSB invertono i due toni). Con reverse=True la
     polarita' e' invece forzata invertita."""
 
-    def __init__(self, fs, baud="auto", reverse=False):
+    def __init__(self, fs, baud="auto", reverse=False, shift=RTTY_SHIFT):
         self.fs = fs
         self.reverse = reverse
+        self.shift = float(shift)
         names = list(RTTY_BAUDS) if baud == "auto" else [baud if baud in RTTY_BAUDS else "45.45"]
         pols = (True,) if reverse else (False, True)
-        self.dec = {(nm, r): _RttyOne(fs, RTTY_BAUDS[nm], r) for nm in names for r in pols}
+        self.dec = {(nm, r): _RttyOne(fs, RTTY_BAUDS[nm], r, self.shift) for nm in names for r in pols}
         self.auto = baud == "auto"
         self.locked = None                      # baud scelto (nome)
         self.pol = None                         # polarita' scelta (True = invertita)
@@ -273,7 +275,9 @@ class RttyDecoder:
         self.pending = {k: "" for k in self.dec}
         self.age = 0
         # AFC fine: misura i due toni nella banda base (risoluzione ~1 Hz) e li insegue
-        self.flo, self.fhi = -RTTY_SHIFT / 2, RTTY_SHIFT / 2
+        self.flo, self.fhi = -self.shift / 2, self.shift / 2
+        self.shift_fixed = False                # lo shift viene provato per i primi secondi e poi fissato
+        self._shift_ema, self._shift_n = {}, 0
         self.tracking = False                   # True quando i due toni sono stati misurati almeno una volta
         self.last_conf = -10 ** 9               # indice del campione dell'ultima misura sicura
         self._buf = np.zeros(0, np.complex64)
@@ -302,6 +306,37 @@ class RttyDecoder:
         if self._psd is not None:
             self._psd = np.roll(self._psd, -int(round(df / (self.fs / len(self._psd)))))
 
+    def _pick_shift(self, psd, df, c0):
+        """Prova gli shift usuali (170, 425, 450, 850 Hz) e fissa quello che concentra piu' potenza sui due toni."""
+        if self.shift_fixed:
+            return
+        sc = {}
+        n = len(psd)
+        for S in RTTY_SHIFTS:
+            if abs(S - self.shift) > 80.0 and S != self.shift:
+                continue
+            best = 0.0
+            for d in np.arange(c0 - 36.0, c0 + 36.0 + 0.5 * df, df):
+                v = psd[int(round((d - S / 2) / df)) % n] + psd[int(round((d + S / 2) / df)) % n]
+                best = max(best, float(v))
+            sc[S] = best
+        top = max(sc, key=sc.get)
+        for S, v in sc.items():
+            self._shift_ema[S] = 0.7 * self._shift_ema.get(S, v) + 0.3 * v
+        self._shift_n += 1
+        if self._shift_n < 8:
+            return
+        best = max(self._shift_ema, key=self._shift_ema.get)
+        others = [v for S, v in self._shift_ema.items() if S != best]
+        if best != self.shift and (not others or self._shift_ema[best] > 1.3 * max(others)):
+            c = 0.5 * (self.flo + self.fhi)
+            self.shift = best
+            self.flo, self.fhi = c - best / 2, c + best / 2
+            for dd in self.dec.values():
+                dd.flo, dd.fhi = self.flo, self.fhi
+        if self._shift_n >= 24:
+            self.shift_fixed = True                  # dopo ~6 s di misure lo shift e' fissato
+
     def _track(self, bb):
         """Cerca lo scostamento d (Hz) che massimizza la potenza nei due toni d-85 e d+85 (filtro adattato,
         senza la distorsione dei picchi singoli quando le due righe si sovrappongono)."""
@@ -315,7 +350,7 @@ class RttyDecoder:
         psd = np.convolve(np.concatenate([self._psd[-3:], self._psd, self._psd[:3]]), np.ones(5) / 5.0, mode="valid")
         n = len(psd)
         df = self.fs / n
-        half = RTTY_SHIFT / 2
+        half = self.shift / 2
         c0 = 0.5 * (self.flo + self.fhi)
         med = float(np.median(psd))
         def search(span):
@@ -329,6 +364,7 @@ class RttyDecoder:
             ds, sc, k = dw, scw, kw                           # il segnale vero e' altrove: l'energia vicina e' un'eco
         if sc[k] < 24.0 * med:
             return
+        self._pick_shift(psd, df, c0)
         d = ds[k]
         if 0 < k < len(ds) - 1:
             y0, y1, y2 = np.log(sc[k - 1:k + 2] + 1e-30)
@@ -1056,10 +1092,12 @@ class FskMulti:
     """Su una coppia di toni prova RTTY, AMTOR/SITOR e PACTOR insieme e si blocca sul modo che
     produce dati validi (caratteri con framing corretto, 4 mark su 7, pacchetti con CRC)."""
 
-    def __init__(self, fs, rtty_baud="auto", reverse=False, rtty=True, amtor=True, pactor=True):
+    def __init__(self, fs, rtty_baud="auto", reverse=False, rtty=True, amtor=True, pactor=True, shift=RTTY_SHIFT):
         self.sub = {}
+        if shift != RTTY_SHIFT:                       # AMTOR e PACTOR usano solo 170 Hz
+            amtor = pactor = False
         if rtty:
-            self.sub["RTTY"] = RttyDecoder(fs, rtty_baud, reverse)
+            self.sub["RTTY"] = RttyDecoder(fs, rtty_baud, reverse, shift)
         if amtor:
             self.sub["AMTOR"] = AmtorDecoder(fs, reverse)
         if pactor:
@@ -1091,6 +1129,11 @@ class FskMulti:
     def fine_offset(self):
         d = self.sub.get("RTTY")
         return d.fine_offset() if d is not None else None
+
+    @property
+    def shift(self):
+        d = self.sub.get("RTTY")
+        return d.shift if d is not None else RTTY_SHIFT
 
     def fine_shift(self, df):
         d = self.sub.get("RTTY")

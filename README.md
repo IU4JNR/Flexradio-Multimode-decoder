@@ -1,4 +1,4 @@
-# Flex Multimode Decoder (Flex MM Dec v. 1.08 beta)
+# Flex Multimode Decoder (Flex MM Dec v. 1.09 beta)
 
 Decodificatore multimodo e skimmer per radio **FlexRadio serie 6000/8000**, tramite **SmartSDR API** (TCP 4992) e flusso **DAX IQ** (VITA-49 su UDP, fino a 192 kHz). Riceve in HF e 6 m.
 È la versione per Flex di [SDRConnect MM Decoder](https://github.com/IU4JNR/MMSKM).
@@ -33,7 +33,7 @@ Il percorso radio è provato con una radio SmartSDR **simulata** (TCP + VITA-49)
 
 ## Compilazione
 
-`build.bat` (Python 3.10+ e Inno Setup 6) oppure il workflow GitHub *Build Flex Multimode Decoder* (Actions → Run workflow, tag `v1.08-beta`), che crea la release con l'installer e i manuali.
+`build.bat` (Python 3.10+ e Inno Setup 6) oppure il workflow GitHub *Build Flex Multimode Decoder* (Actions → Run workflow, tag `v1.09-beta`), che crea la release con l'installer e i manuali.
 
 ---
 

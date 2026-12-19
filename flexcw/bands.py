@@ -34,7 +34,7 @@ DEFAULT_DIGITAL_PLAN = {
     "160m": [1838.0, 1843.0],
     "80m": [3570.0, 3600.0],
     "40m": [7035.0, 7060.0],
-    "30m": [10130.0, 10150.0],
+    "30m": [10100.0, 10150.0],
     "20m": [14070.0, 14099.0],
     "17m": [18095.0, 18109.0],
     "15m": [21070.0, 21110.0],
@@ -93,6 +93,15 @@ def eff_plan(cfg, plan):
     return {b: v for b, v in plan.items() if b not in EXTRA_PLAN or b == wide}
 
 
+def decode_plan(cfg, plan):
+    """Piano usato per le finestre di decodifica. Con GEN HF vale solo l'intervallo 0-30 MHz intero:
+    ne' i limiti delle bande radioamatoriali ne' il piano digitale delle singole bande."""
+    wide = getattr(cfg, "wide_band", "")
+    if wide == "GEN HF":
+        return {"GEN HF": list(EXTRA_PLAN["GEN HF"])}
+    return eff_plan(cfg, plan)
+
+
 def band_of(freq_khz, plan):
     """Banda del bandplan che contiene la frequenza (kHz), oppure None."""
     for band, (lo, hi) in plan.items():
@@ -133,7 +142,7 @@ def decode_ranges(cfg, center_hz, fs, slice_freqs_hz=(), plan=None, segments=Tru
     Restituisce (ranges, nota). Con una lista vuota non si decodifica nulla.
     `plan` seleziona il bandplan (CW per default); per i modi digitali si passa quello digitale.
     """
-    plan = eff_plan(cfg, cfg.bandplan if plan is None else plan)
+    plan = decode_plan(cfg, cfg.bandplan if plan is None else plan)
     win = (center_hz - fs / 2.0, center_hz + fs / 2.0)
     mode = cfg.decode_mode
     note = ""
