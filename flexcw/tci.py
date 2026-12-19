@@ -29,8 +29,21 @@ FLEX_TO_TCI_MODE = {"CW": "CWU", "CWL": "CWL", "RTTY": "DIGU", "DIGU": "DIGU", "
 
 # --------------------------------------------------------------------------- WebSocket minimale (client)
 class WebSocket:
-    def __init__(self, host, port, timeout=5.0):
-        self.sock = socket.create_connection((host, port), timeout)
+    def __init__(self, host, port, timeout=8.0, log=None):
+        log = log or (lambda m: None)
+        try:
+            self.sock = socket.create_connection((host, port), timeout)
+        except socket.timeout:
+            raise ConnectionError(
+                f"Nessuna risposta da {host}:{port} dopo {timeout:.0f} s. Controlla che l'indirizzo sia quello del COMPUTER con AetherSDR "
+                f"(non quello della radio), che nel pannello «TCI server» di AetherSDR il server sia ATTIVO sulla porta {port} "
+                "e che il firewall non blocchi la connessione.") from None
+        except ConnectionRefusedError:
+            raise ConnectionError(f"Connessione rifiutata da {host}:{port}: nessun server TCI in ascolto. Attiva il TCI server in AetherSDR "
+                                  "(o nel programma che lo offre) e verifica la porta.") from None
+        except OSError as e:
+            raise ConnectionError(f"Impossibile collegarsi a {host}:{port}: {e}") from None
+        log(f"TCI: connessione TCP a {host}:{port} stabilita, handshake WebSocket…")
         self.sock.settimeout(timeout)
         self.local_ip = self.sock.getsockname()[0]
         key = base64.b64encode(os.urandom(16)).decode()
@@ -39,7 +52,11 @@ class WebSocket:
         self.sock.sendall(req.encode())
         buf = b""
         while b"\r\n\r\n" not in buf:
-            d = self.sock.recv(4096)
+            try:
+                d = self.sock.recv(4096)
+            except socket.timeout:
+                raise ConnectionError(f"{host}:{port} accetta la connessione ma non risponde all'handshake WebSocket: "
+                                      "la porta non sembra quella del server TCI (di solito 50001).") from None
             if not d:
                 raise ConnectionError("Il server TCI ha chiuso la connessione durante l'handshake")
             buf += d
@@ -49,6 +66,7 @@ class WebSocket:
         first = head.split(b"\r\n", 1)[0].decode("latin1")
         if " 101" not in first:
             raise ConnectionError(f"Il server TCI ha rifiutato il WebSocket: {first}")
+        log("TCI: handshake WebSocket riuscito")
         self.sock.settimeout(None)
         self._lock = threading.Lock()
         self._frag = b""
@@ -155,6 +173,7 @@ class TciRadio:
         self.on_pan = None
         self.on_binary = None            # callback(bytes): messaggi binari (flusso IQ)
         self.alive = False
+        self._logged_first = False
         self.ready = threading.Event()
         self.trx_count = 1
         self.iq_rate = None              # iq_samplerate annunciato dal server
@@ -167,8 +186,8 @@ class TciRadio:
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------------ connessione
-    def connect(self, timeout=5.0):
-        self.ws = WebSocket(self.ip, self.port, timeout)
+    def connect(self, timeout=8.0):
+        self.ws = WebSocket(self.ip, self.port, timeout, self.log)
         self.local_ip = self.ws.local_ip
         self.alive = True
         threading.Thread(target=self._reader, daemon=True).start()
@@ -206,6 +225,9 @@ class TciRadio:
                 if m is None:
                     break
                 kind, data = m
+                if not self._logged_first and kind == "text":
+                    self._logged_first = True
+                    self.log("TCI: primo messaggio dal server: " + data[:300].replace("\n", " "))
                 if kind == "binary":
                     cb = self.on_binary
                     if cb:

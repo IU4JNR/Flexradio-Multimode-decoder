@@ -141,10 +141,30 @@ class Controller:
     def _connect_tci(self, ip):
         """Collegamento via TCI (WebSocket): AetherSDR, ExpertSDR, ecc. Comandi e flusso IQ passano dalla stessa connessione."""
         cfg, log = self.cfg, self.log
-        radio = TciRadio(ip, log, cfg.tci_port)
-        radio.on_pan = self._on_pan
-        radio.on_slice = self._on_slice
-        radio.connect()
+        radio = None
+        ports = [cfg.tci_port] + [x for x in (50001, 40001) if x != cfg.tci_port]      # ExpertSDR3/AetherSDR: 50001, ExpertSDR2: 40001
+        err = None
+        for i, port in enumerate(ports):
+            r = TciRadio(ip, log, port)
+            r.on_pan = self._on_pan
+            r.on_slice = self._on_slice
+            try:
+                r.connect(8.0 if i == 0 else 3.0)
+                radio = r
+                if port != cfg.tci_port:
+                    log(f"TCI: il server risponde sulla porta {port} (non {cfg.tci_port}): la uso e la salvo nelle impostazioni.")
+                    cfg.tci_port = port
+                    cfg.save()
+                break
+            except ConnectionError as e:
+                r.close()
+                if err is None:
+                    err = e
+                if i == 0:
+                    log(f"TCI: {e}")
+        if radio is None:
+            raise ConnectionError(f"{err} (provate anche le porte {', '.join(str(x) for x in ports[1:])}; "
+                                  "ExpertSDR2 usa di solito la 40001, ExpertSDR3 e AetherSDR la 50001)")
         self.radio = radio
         log(f"Connesso a {ip}:{cfg.tci_port} ({radio.version})")
         self.pan_id = TCI_PAN

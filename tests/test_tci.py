@@ -71,8 +71,45 @@ def test_tci_without_dds_uses_vfo_and_refuses_unapplied_center():
 
 
 TESTS = [test_parse, test_tci_decodes_and_controls, test_tci_without_dds_uses_vfo_and_refuses_unapplied_center]
+def test_falls_back_to_other_tci_port():
+    """Porta impostata 50001 ma il server (ExpertSDR2) ascolta su 40001: il programma la trova da solo."""
+    x = synth(192000, 40, [(-20000, 20, "CQ CQ DE I3ABC I3ABC K ", 1.0)], seed=3)
+    srv = FakeTciServer(40001, x)
+    cfg = Config()
+    cfg.protocol, cfg.tci_port, cfg.telnet_port = "tci", 50001, 0
+    logs = []
+    ctl = Controller(cfg, logs.append, lambda s: None)
+    ctl.connect("127.0.0.1")
+    assert cfg.tci_port == 40001, cfg.tci_port
+    assert any("40001" in l for l in logs), logs
+    ctl.disconnect()
+
+
+
+def test_connection_errors_are_explained():
+    import socket, threading
+    from flexcw.tci import TciRadio
+    # porta chiusa -> rifiutata
+    s0 = socket.socket(); s0.bind(("127.0.0.1", 0)); port = s0.getsockname()[1]; s0.close()
+    try:
+        TciRadio("127.0.0.1", lambda m: None, port).connect(2.0)
+        raise AssertionError("doveva fallire")
+    except ConnectionError as e:
+        assert "rifiutata" in str(e) and "TCI server" in str(e), e
+    # porta che accetta ma non parla WebSocket -> messaggio sull'handshake
+    srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1); port = srv.getsockname()[1]
+    keep = []
+    threading.Thread(target=lambda: keep.append(srv.accept()), daemon=True).start()
+    try:
+        TciRadio("127.0.0.1", lambda m: None, port).connect(1.0)
+        raise AssertionError("doveva fallire")
+    except ConnectionError as e:
+        assert "handshake" in str(e) and "50001" in str(e), e
+    srv.close()
+
+
 if __name__ == "__main__":
-    for t in TESTS:
+    for t in TESTS + [test_falls_back_to_other_tci_port, test_connection_errors_are_explained]:
         t0 = time.time()
         t()
         print(f"ok  {t.__name__} ({time.time() - t0:.1f}s)")

@@ -1993,7 +1993,7 @@ class App(tk.Tk):
     def _discover(self):
         if self.proto_v.get() == CLIENTS["tci"]:
             self._log("TCI: inserisci l'indirizzo del computer con AetherSDR/ExpertSDR (127.0.0.1 se e' questo) e la porta "
-                      "del server TCI (di solito 50001); nel programma del server il TCI va attivato.")
+                      "del server TCI (50001 per AetherSDR e ExpertSDR3, 40001 per ExpertSDR2); nel programma del server il TCI va attivato.")
             self.ip_cb.configure(values=["127.0.0.1"])
             return
         self._log("Ricerca radio in rete (3 s)…")
