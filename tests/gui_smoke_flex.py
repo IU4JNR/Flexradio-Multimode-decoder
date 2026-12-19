@@ -2,6 +2,8 @@
 import os, sys, time, tempfile
 os.environ["APPDATA"] = tempfile.mkdtemp()
 os.environ["HOME"] = os.environ["APPDATA"]
+os.environ["FMD_NO_STARTUP_DIALOG"] = "1"
+os.environ["FMD_NO_UPDATE_CHECK"] = "1"
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 from flexcw import flexapi
@@ -12,7 +14,7 @@ from test_api import FakeRadio
 flexapi.API_PORT = 49950
 fake = FakeRadio(49950, secs=25)
 app = App("flex")
-assert "Flex Multimode Decoder" in app.title() and "1.0" in app.title(), app.title()
+assert "Flex Multimode Decoder" in app.title() and "1.10" in app.title(), app.title()
 assert isinstance(app.ctl, Controller)
 app.cfg.telnet_port = 0
 app.ctl.warmup = 1.0

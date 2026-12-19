@@ -14,6 +14,11 @@ def config_dir():
 @dataclass
 class Config:
     radio_ip: str = ""
+    client: str = "smartsdr"     # smartsdr / aethersdr / tci: come ci si collega (scelto nel popup all'avvio)
+    check_updates: bool = True   # all'avvio cerca su GitHub una release piu' recente
+    ask_client: bool = True      # mostra il popup di scelta all'avvio
+    protocol: str = "smartsdr"   # smartsdr (API SmartSDR + DAX IQ) / tci (WebSocket TCI: AetherSDR, ExpertSDR, ...)
+    tci_port: int = 50001
     my_call: str = "N0CALL"
     my_grid: str = "JN55"                    # il tuo locatore Maidenhead (per la direzione in Spot DX)
     rate: int = 192000          # sample rate DAX IQ (24000/48000/96000/192000)
@@ -156,6 +161,15 @@ class Config:
             self.bandplan_dig = clean_plan(self.bandplan_dig, default_dig_plan())
         except ValueError:
             self.bandplan_dig = default_dig_plan()
+        if self.client not in ("smartsdr", "aethersdr", "tci"):
+            self.client = "tci" if self.protocol == "tci" else "smartsdr"
+        self.protocol = "tci" if self.client == "tci" else "smartsdr"      # AetherSDR usa l'API SmartSDR (Multi-Flex)
+        try:
+            self.tci_port = int(self.tci_port)
+        except (TypeError, ValueError):
+            self.tci_port = 50001
+        if not 1 <= self.tci_port <= 65535:
+            self.tci_port = 50001
         if self.rtty_baud not in ("auto", "45.45", "50", "75", "100"):
             self.rtty_baud = "auto"
         if not (self.mode_cw or self.mode_rtty or self.mode_psk31 or self.mode_psk63 or self.mode_amtor

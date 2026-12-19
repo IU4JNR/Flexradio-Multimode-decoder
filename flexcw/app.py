@@ -4,6 +4,7 @@ import time
 from .bands import BAND_ORDER, all_ranges, describe_ranges, pan_center_for, band_of, active_plan, eff_plan
 from .dxcc import Dxcc
 from .flexapi import FlexRadio, IQReceiver
+from .tci import TciRadio, TciIQReceiver, PAN_ID as TCI_PAN
 from .dsp import SkimmerEngine
 from .logbook import WorkedDB
 from .spots import SpotManager, ClusterServer
@@ -59,6 +60,8 @@ class Controller:
     def connect(self, ip):
         cfg, log = self.cfg, self.log
         self.disconnect()
+        if getattr(cfg, "protocol", "smartsdr") == "tci":
+            return self._connect_tci(ip)
         radio = FlexRadio(ip, log)
         radio.on_pan = self._on_pan
         radio.on_slice = self._on_slice
@@ -135,6 +138,48 @@ class Controller:
             except OSError as e:
                 log(f"Cluster telnet non avviato: {e}")
 
+    def _connect_tci(self, ip):
+        """Collegamento via TCI (WebSocket): AetherSDR, ExpertSDR, ecc. Comandi e flusso IQ passano dalla stessa connessione."""
+        cfg, log = self.cfg, self.log
+        radio = TciRadio(ip, log, cfg.tci_port)
+        radio.on_pan = self._on_pan
+        radio.on_slice = self._on_slice
+        radio.connect()
+        self.radio = radio
+        log(f"Connesso a {ip}:{cfg.tci_port} ({radio.version})")
+        self.pan_id = TCI_PAN
+        center = float(radio.pans[TCI_PAN]["center"]) * 1e6
+        req = cfg.rate if cfg.rate in (48000, 96000, 192000) else 192000
+        rx = TciIQReceiver(radio, self._on_iq, rate=req)
+        rx.on_restart = lambda: self.engine and self.engine.flush()
+        self.rx = rx
+        rx.start()
+        if not rx.got.wait(8.0):
+            raise RuntimeError("Il server TCI non invia il flusso IQ (iq_start): verifica che supporti IQ")
+        fs = int(rx.rate)
+        if fs != req:
+            log(f"Il server TCI usa {fs} Hz invece di {req} Hz: uso {fs} Hz")
+        if fs in (24000, 48000, 96000, 192000):
+            cfg.rate = fs
+        self.engine = SkimmerEngine(fs, center, cfg, self.spots.on_word)
+        self.engine.on_info = log
+        self._pan_logged = center
+        self.update_ranges()
+        self.engine.start()
+        self.wide = WideEngine(fs, cfg, self._stream_tuning, lambda it: self.on_wide and self.on_wide(it), log)
+        self.wide.start()
+        threading.Thread(target=self._poll_pan, args=(radio,), daemon=True).start()
+        log(f"Flusso IQ TCI: {fs} Hz, centro {center / 1e6:.4f} MHz")
+        threading.Timer(6.0, self._watchdog_iq).start()
+        threading.Timer(15.0, self._watchdog_iq, args=(False,)).start()
+        threading.Timer(20.0, self._watchdog_dsp).start()
+        if cfg.telnet_port:
+            try:
+                self.cluster = ClusterServer(cfg.telnet_port, cfg.my_call, log)
+                self.cluster.start()
+            except OSError as e:
+                log(f"Cluster telnet non avviato: {e}")
+
     @staticmethod
     def _parse_sid(msg):
         try:
@@ -178,6 +223,9 @@ class Controller:
         elif rx.unmatched:
             self.log(f"Diagnostica: arrivano pacchetti con ID stream diverso da quello atteso: "
                      f"{', '.join('0x%X' % k for k in rx.seen)}. Riconnetti per riprovare.")
+        elif isinstance(self.radio, TciRadio):
+            self.log("Diagnostica: NESSUN messaggio IQ ricevuto dal server TCI. Controlla che il server TCI sia attivo, "
+                     "che supporti IQ (iq_start) e che la porta sia raggiungibile.")
         else:
             self.log("Diagnostica: NESSUN pacchetto IQ ricevuto. Controlla il firewall di "
                      "Windows (UDP in ingresso per FlexMultimodeDecoder.exe), che DAX IQ sia abilitato "

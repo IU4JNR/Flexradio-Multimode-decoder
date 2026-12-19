@@ -2,7 +2,7 @@
 ; Compilare DOPO aver eseguito PyInstaller: richiede dist\FlexMultimodeDecoder\
 
 #define MyAppName "Flex Multimode Decoder"
-#define MyAppVersion "1.09 beta"
+#define MyAppVersion "1.10 beta"
 #define MyAppExe "FlexMultimodeDecoder.exe"
 
 [Setup]
@@ -14,7 +14,7 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
-OutputBaseFilename=Flex MM Dec v. 1.09 beta
+OutputBaseFilename=Flex MM Dec v. 1.10 beta
 Compression=lzma2/max
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
@@ -57,9 +57,35 @@ Filename: "{app}\{#MyAppExe}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; F
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#MyAppName}"""; Flags: runhidden; RunOnceId: "DelFirewallRule"
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{userappdata}\FlexMultimodeDecoder"
+Type: filesandordirs; Name: "{userappdata}\FlexMultimodeDecoder"; Check: not UpdateInProgress
 
 [Code]
+{ /UPDATE: aggiornamento lanciato dal programma. La versione precedente viene disinstallata (in silenzio) prima di installare la nuova;
+  le impostazioni dell'utente in %APPDATA% non vengono cancellate. }
+function UpdateInProgress: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/UPDATE') = 0 then Result := True;
+end;
+
+function InitializeSetup: Boolean;
+var
+  U: String;
+  RC: Integer;
+begin
+  Result := True;
+  if RegQueryStringValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E3B5C2A-91D4-4F6E-8A17-C4B2D9E05F68}_is1',
+                         'UninstallString', U) then
+  begin
+    U := RemoveQuotes(U);
+    if FileExists(U) then
+      Exec(U, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE', '', SW_HIDE, ewWaitUntilTerminated, RC);
+  end;
+end;
+
 { La lingua scelta nell'installer diventa la lingua di menu, interfaccia e guida in linea (file lang.txt letto dal programma) }
 procedure CurStepChanged(CurStep: TSetupStep);
 var

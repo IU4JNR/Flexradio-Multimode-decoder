@@ -36,5 +36,5 @@ if "%ISCC%"=="" (
 "%ISCC%" installer\FlexMultimodeDecoder.iss || exit /b 1
 
 echo.
-echo Fatto: "dist\Flex MM Dec v. 1.09 beta.exe"
+echo Fatto: "dist\Flex MM Dec v. 1.10 beta.exe"
 endlocal

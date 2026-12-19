@@ -1,2 +1,2 @@
-__version__ = "1.09 beta"
+__version__ = "1.10 beta"
 APP_NAME = "Flex Multimode Decoder"

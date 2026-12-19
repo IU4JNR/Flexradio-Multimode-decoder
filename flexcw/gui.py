@@ -3,6 +3,7 @@ import queue
 from collections import deque
 import re
 import threading
+import os
 import time
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog, colorchooser
@@ -504,6 +505,65 @@ def highlight_calls(text):
         if i > 0 and is_call(toks[i - 1][2]):
             green.append(toks[i - 1][:2])
     return red, green
+
+
+CLIENTS = {"smartsdr": "SmartSDR", "aethersdr": "AetherSDR", "tci": "TCI"}
+
+
+class ClientChoiceDialog(tk.Toplevel):
+    """Popup all'avvio: come ci si collega alla radio (SmartSDR, AetherSDR oppure TCI). Segue la lingua dell'interfaccia."""
+
+    OPTIONS = (
+        ("smartsdr", "SmartSDR",
+         "SmartSDR (Windows): collegamento diretto alla radio con l'API SmartSDR e il flusso DAX IQ. "
+         "Serve l'indirizzo IP della radio."),
+        ("aethersdr", "AetherSDR",
+         "AetherSDR (Linux, macOS, Windows): collegamento diretto alla radio con l'API SmartSDR mentre AetherSDR "
+         "resta il programma che controlla la radio (Multi-Flex). Serve l'indirizzo IP della radio e un panadapter "
+         "aperto in AetherSDR."),
+        ("tci", "TCI",
+         "TCI: collegamento al server TCI di AetherSDR o di un altro programma (ExpertSDR, ...). Comandi e IQ passano "
+         "dalla stessa connessione WebSocket. Serve l'indirizzo del computer e la porta (di solito 50001); "
+         "il server TCI va attivato nel programma."),
+    )
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+        self.title("Scegli il collegamento alla radio")
+        self.configure(bg=BG)
+        self.transient(app)
+        self.resizable(False, False)
+        fr = ttk.Frame(self, padding=16)
+        fr.pack(fill="both", expand=True)
+        ttk.Label(fr, text="Come ti colleghi alla radio? Puoi cambiarlo in ogni momento dal menu accanto a Radio.",
+                  wraplength=520, justify="left").pack(anchor="w", pady=(0, 10))
+        self.v = tk.StringVar(value=app.cfg.client)
+        for key, name, text in self.OPTIONS:
+            ttk.Radiobutton(fr, text=name, value=key, variable=self.v).pack(anchor="w", pady=(6, 0))
+            ttk.Label(fr, text=text, wraplength=500, justify="left", style="Muted.TLabel").pack(anchor="w", padx=(24, 0))
+        self.ask = tk.BooleanVar(value=False)
+        ttk.Checkbutton(fr, text="Non chiedermelo più all'avvio", variable=self.ask).pack(anchor="w", pady=(14, 4))
+        ttk.Button(fr, text="OK", style="Accent.TButton", command=self.ok).pack(anchor="e", pady=(6, 0))
+        self.protocol("WM_DELETE_WINDOW", self.ok)
+        self.update_idletasks()
+        x = app.winfo_rootx() + max(0, (app.winfo_width() - self.winfo_reqwidth()) // 2)
+        y = app.winfo_rooty() + 60
+        self.geometry(f"+{x}+{y}")
+        try:
+            self.grab_set()
+        except tk.TclError:
+            pass
+
+    def ok(self):
+        app = self.app
+        app.proto_v.set(CLIENTS[self.v.get()])
+        app.cfg.client = self.v.get()
+        app.cfg.ask_client = not self.ask.get()
+        app.cfg.sanitize()
+        app.cfg.save()
+        app._proto_changed()
+        self.destroy()
 
 
 class DecoderWindow(tk.Toplevel):
@@ -1075,6 +1135,10 @@ class App(tk.Tk):
         self.after(200, self._restore_sashes)
         self.view.show_message("Non connesso: premi Connetti")
         self._log(f"Paesi: {self.dxcc.source} ({self.dxcc.count} entità)")
+        if self.cfg.check_updates and not os.environ.get("FMD_NO_UPDATE_CHECK"):
+            self.after(2500, self._check_update_async)
+        if self.cfg.ask_client and not os.environ.get("FMD_NO_STARTUP_DIALOG"):
+            self.after(400, lambda: ClientChoiceDialog(self))
         self._update_band_buttons()
 
     # ------------------------------------------------------------------ UI
@@ -1082,10 +1146,20 @@ class App(tk.Tk):
         top = ttk.Frame(self, padding=(10, 8, 10, 2))
         top.pack(fill="x")
         ttk.Label(top, text="Radio").pack(side="left")
+        self.proto_v = tk.StringVar(value=CLIENTS[self.cfg.client])
+        self.proto_cb = ttk.Combobox(top, textvariable=self.proto_v, width=11, state="readonly",
+                                     values=list(CLIENTS.values()))
+        self.proto_cb.pack(side="left", padx=(6, 0))
+        self.proto_cb.bind("<<ComboboxSelected>>", lambda e: self._proto_changed())
         self.ip = tk.StringVar(value=self.cfg.radio_ip)
         self.ip_cb = ttk.Combobox(top, textvariable=self.ip, width=26)
         self.ip_cb.pack(side="left", padx=(6, 4))
-        ttk.Button(top, text="Cerca", command=self._discover).pack(side="left")
+        self.tci_port_v = tk.StringVar(value=str(self.cfg.tci_port))
+        self.tci_port_e = ttk.Entry(top, textvariable=self.tci_port_v, width=6)
+        self.btn_search = ttk.Button(top, text="Cerca", command=self._discover)
+        self.btn_search.pack(side="left")
+        if self.cfg.client == "tci":
+            self.tci_port_e.pack(side="left", padx=(0, 4), after=self.ip_cb)
         self.btn = ttk.Button(top, text="Connetti", style="Accent.TButton", command=self._toggle)
         self.btn.pack(side="left", padx=8)
         self.led = tk.Label(top, text="●", fg=MUTED, bg=BG, font=("Segoe UI", 14))
@@ -1102,6 +1176,8 @@ class App(tk.Tk):
         ttk.Button(top, text="Buy me a coffee", image=self._pp_img, compound="left",
                    command=self._donate).pack(side="right", padx=(0, 6))
         ttk.Button(top, text="Aiuto", command=self._help).pack(side="right", padx=6)
+        self.btn_update = ttk.Button(top, text="Aggiorna", style="Accent.TButton", command=self._do_update)   # visibile solo con una release piu' recente
+        self._update_info = None
         ttk.Button(top, text="IT" if self.cfg.ui_lang == "en" else "EN", width=3, command=self._toggle_lang).pack(side="right")
 
         bar = ttk.Frame(self, padding=(10, 6, 10, 2))
@@ -1533,6 +1609,67 @@ class App(tk.Tk):
         self.log.see("end")
         self.log.configure(state="disabled")
 
+    # ------------------------------------------------------------- aggiornamenti
+    def _L(self, it, en):
+        return en if self.cfg.ui_lang == "en" else it
+
+    def _check_update_async(self, fetch=None):
+        """Cerca su GitHub una release piu' recente (in un thread: la rete lenta non blocca l'interfaccia)."""
+        from . import updater
+
+        def work():
+            try:
+                info = updater.check_latest(__version__, fetch)
+            except Exception as e:
+                self.q.put(("log", f"Controllo aggiornamenti non riuscito: {e}"))
+                return
+            if info:
+                self.q.put(("update", info))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_update(self, info):
+        self._update_info = info
+        self.btn_update.configure(text=self._L(f"Aggiorna a {info['version']}", f"Update to {info['version']}"))
+        self.btn_update.pack(side="right", padx=6)
+        self._log(self._L(f"Nuova versione disponibile: {info['version']} (installata: {__version__}). Premi «Aggiorna a {info['version']}».",
+                          f"New version available: {info['version']} (installed: {__version__}). Press «Update to {info['version']}»."))
+
+    def _do_update(self):
+        from . import updater
+        info = self._update_info
+        if not info:
+            return
+        if not (updater.can_self_update() and info.get("url")):
+            if messagebox.askyesno(self._L("Aggiornamento", "Update"), self._L(
+                    f"È disponibile la versione {info['version']}.\nL'aggiornamento automatico è possibile solo con la versione installata su Windows.\nAprire la pagina della release?",
+                    f"Version {info['version']} is available.\nAutomatic update is only possible with the installed Windows version.\nOpen the release page?")):
+                import webbrowser
+                webbrowser.open(info.get("page") or updater.RELEASES_PAGE)
+            return
+        if not messagebox.askyesno(self._L("Aggiornamento", "Update"), self._L(
+                f"Installare la versione {info['version']}?\n\nIl programma scarica il nuovo installer, si chiude, disinstalla la versione attuale e installa la nuova. Le impostazioni vengono conservate.",
+                f"Install version {info['version']}?\n\nThe program downloads the new installer, closes, uninstalls the current version and installs the new one. Settings are kept.")):
+            return
+        self.btn_update.configure(state="disabled", text=self._L("Download…", "Downloading…"))
+
+        def work():
+            try:
+                path = updater.download(info["url"], lambda g, t: self.q.put(("updprog", (g, t))))
+                self.q.put(("updready", path))
+            except Exception as e:
+                self.q.put(("upderr", str(e)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_ready(self, path):
+        from . import updater
+        try:
+            self.ctl.disconnect()
+        except Exception:
+            pass
+        updater.launch_installer(path)
+        self._log(self._L("Installer avviato: il programma si chiude per l'aggiornamento.", "Installer started: the program closes for the update."))
+        self.after(300, self._close)
+
     def _help(self, start=None, lang=None):
         from .helpwin import HelpWindow
         old = getattr(self, "_help_win", None)
@@ -1797,7 +1934,22 @@ class App(tk.Tk):
                  if not w.empty else f"Paesi: {self.dxcc.source} · Nessun log importato (stato nuovo/lavorato non disponibile)")
 
     # ------------------------------------------------------------- radio
+    def _proto_changed(self):
+        """Con TCI serve la porta del server (di solito 50001) e non c'e' ricerca automatica."""
+        tci = self.proto_v.get() == CLIENTS["tci"]
+        if tci:
+            self.tci_port_e.pack(side="left", padx=(0, 4), after=self.ip_cb)
+            if not self.ip.get().strip():
+                self.ip.set("127.0.0.1")
+        else:
+            self.tci_port_e.pack_forget()
+
     def _discover(self):
+        if self.proto_v.get() == CLIENTS["tci"]:
+            self._log("TCI: inserisci l'indirizzo del computer con AetherSDR/ExpertSDR (127.0.0.1 se e' questo) e la porta "
+                      "del server TCI (di solito 50001); nel programma del server il TCI va attivato.")
+            self.ip_cb.configure(values=["127.0.0.1"])
+            return
         self._log("Ricerca radio in rete (3 s)…")
         threading.Thread(target=lambda: self.q.put(("radios", discover(3.0))), daemon=True).start()
 
@@ -1815,6 +1967,12 @@ class App(tk.Tk):
             messagebox.showinfo(APP_NAME, "Inserisci l'IP della radio o premi Cerca.")
             return
         self.cfg.radio_ip = ip
+        self.cfg.client = {v: k for k, v in CLIENTS.items()}.get(self.proto_v.get(), "smartsdr")
+        try:
+            self.cfg.tci_port = int(self.tci_port_v.get())
+        except ValueError:
+            self.cfg.tci_port = 50001
+        self.cfg.sanitize()
         self.cfg.save()
         self._busy = True
         self._set_status()
@@ -2264,6 +2422,16 @@ class App(tk.Tk):
                     self._log(val)
                 elif kind == "spot":
                     self._add_spot(val)
+                elif kind == "update":
+                    self._show_update(val)
+                elif kind == "updprog":
+                    g, t = val
+                    self.btn_update.configure(text=(f"{100 * g // t}%" if t else f"{g // 1024} kB"))
+                elif kind == "updready":
+                    self._update_ready(val)
+                elif kind == "upderr":
+                    self.btn_update.configure(state="normal", text=self._L(f"Aggiorna a {self._update_info['version']}", f"Update to {self._update_info['version']}"))
+                    messagebox.showerror(self._L("Aggiornamento", "Update"), self._L(f"Download non riuscito: {val}", f"Download failed: {val}"))
                 elif kind == "wide":
                     self._wide_item(val)
                 elif kind == "rbn":

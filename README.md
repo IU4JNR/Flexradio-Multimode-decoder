@@ -1,4 +1,4 @@
-# Flex Multimode Decoder (Flex MM Dec v. 1.09 beta)
+# Flex Multimode Decoder (Flex MM Dec v. 1.10 beta)
 
 Decodificatore multimodo e skimmer per radio **FlexRadio serie 6000/8000**, tramite **SmartSDR API** (TCP 4992) e flusso **DAX IQ** (VITA-49 su UDP, fino a 192 kHz). Riceve in HF e 6 m.
 È la versione per Flex di [SDRConnect MM Decoder](https://github.com/IU4JNR/MMSKM).
@@ -33,7 +33,7 @@ Il percorso radio è provato con una radio SmartSDR **simulata** (TCP + VITA-49)
 
 ## Compilazione
 
-`build.bat` (Python 3.10+ e Inno Setup 6) oppure il workflow GitHub *Build Flex Multimode Decoder* (Actions → Run workflow, tag `v1.09-beta`), che crea la release con l'installer e i manuali.
+`build.bat` (Python 3.10+ e Inno Setup 6) oppure il workflow GitHub *Build Flex Multimode Decoder* (Actions → Run workflow, tag `v1.10-beta`), che crea la release con l'installer e i manuali.
 
 ---
 
@@ -42,3 +42,8 @@ Il percorso radio è provato con una radio SmartSDR **simulata** (TCP + VITA-49)
 Multimode decoder and skimmer for **FlexRadio 6000/8000** radios over the **SmartSDR API** and **DAX IQ** stream (HF and 6 m, up to 192 kHz): CW, RTTY, PSK31/63, AMTOR/SITOR/NAVTEX, PACTOR-I, WSPR and 300-baud HF Packet, with automatic mode recognition, Spot DX table with flags and bearings, spots on the radio panadapter, Italian/English help and manuals. Not available on a Flex: ACARS, VDL2, RDS, VHF Packet. Untested on a real radio so far (simulated radio and synthetic signals only).
 
 **Free software, voluntary donation** — this software is and will remain free; the *Buy me a coffee* button is entirely optional.
+
+## Collegamento e aggiornamenti (1.10 beta)
+- All'avvio un popup (nella lingua dell'installazione) chiede se collegarsi con **SmartSDR**, **AetherSDR** o **TCI**.
+- All'avvio il programma cerca su GitHub una release più recente: se c'è compare il pulsante **Aggiorna**, che scarica l'installer, disinstalla la versione precedente e installa la nuova (impostazioni conservate).
+- Il collegamento TCI è provato solo con un server simulato, non con un AetherSDR reale.

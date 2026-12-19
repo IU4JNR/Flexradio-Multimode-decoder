@@ -3,6 +3,8 @@ import json, os, sys, tempfile
 d = tempfile.mkdtemp()
 os.environ["APPDATA"] = d
 os.environ["HOME"] = d
+os.environ["FMD_NO_STARTUP_DIALOG"] = "1"
+os.environ["FMD_NO_UPDATE_CHECK"] = "1"
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, root)
 from flexcw import i18n
