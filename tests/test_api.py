@@ -142,8 +142,32 @@ def test_class_change_without_warmup():
     test_controller_with_fake_radio(little=True, port=49922, warmup=0.0)
 
 
+def test_tune_spot_sets_slice_mode():
+    from flexcw.app import slice_mode_for_spot
+    assert [slice_mode_for_spot(m) for m in ("CW", "NDB", "RTTY 45.45", "PSK31", "PACTOR", "AM?", None)] == \
+        ["CW", "CW", "RTTY", "DIGU", "DIGU", None, None]
+    flexapi.API_PORT = 49931
+    radio = FakeRadio(49931, False)
+    cfg = Config()
+    cfg.telnet_port = 0
+    ctl = Controller(cfg, lambda *_: None, lambda *_: None)
+    ctl.warmup = 1.0
+    ctl.connect("127.0.0.1")
+    t0 = time.time()
+    while time.time() - t0 < 10 and not any(d.get("in_use") == "1" for d in list(ctl.radio.slices.values())):
+        time.sleep(0.2)
+    assert ctl.tune(7040.0, "RTTY 45.45")
+    assert ctl.tune(7025.0, "CW")
+    assert ctl.tune(7045.0)                       # senza modo: il modo dello slice non cambia
+    ctl.disconnect()
+    sets = [c for c in radio.cmds if c.startswith("slice set") and "mode=" in c]
+    print("slice set:", sets)
+    assert [c.split("mode=")[1] for c in sets] == ["RTTY", "CW"], sets
+
+
 if __name__ == "__main__":
     test_controller_with_fake_radio()
+    test_tune_spot_sets_slice_mode()
     test_class_change_without_warmup()
     test_controller_little_endian_radio()
     print("OK")

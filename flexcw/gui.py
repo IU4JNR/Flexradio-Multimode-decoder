@@ -1482,7 +1482,7 @@ class App(tk.Tk):
         sel = self.rbn_tv.selection()
         s = self.rbn_iid.get(sel[0]) if sel else None
         if s:
-            self._tune(s["freq_khz"])
+            self._tune(s["freq_khz"], s.get("mode"))
 
     # ------------------------------------------------------------ layout
     def _apply_layout(self, first=False):
@@ -1748,12 +1748,13 @@ class App(tk.Tk):
         except Exception:
             pass
 
-    def _tune(self, khz):
+    def _tune(self, khz, mode=None):
+        """mode: modo dello spot (CW, RTTY 45.45, PSK31...): se dato, anche lo slice passa al modo corrispondente."""
         if not self.ctl.connected:
             return
         if getattr(self.cfg, "autotune", False):
             khz = self._autotune(khz)
-        threading.Thread(target=self.ctl.tune, args=(khz,), daemon=True).start()
+        threading.Thread(target=self.ctl.tune, args=(khz, mode), daemon=True).start()
 
     def _autotune(self, khz, span_hz=300.0):
         """Autotune: il doppio clic si aggancia alla frequenza esatta del segnale CW/RTTY piu' vicino
@@ -2004,7 +2005,7 @@ class App(tk.Tk):
     def _spot_dbl(self, _e):
         s = self._selected_spot()
         if s:
-            self._tune(s["freq_khz"])
+            self._tune(s["freq_khz"], s.get("mode"))
 
     def _spot_menu(self, ev):
         iid = self.spot_tv.identify_row(ev.y)
@@ -2119,7 +2120,7 @@ class App(tk.Tk):
 
     def _menu_tune(self):
         if self._menu_spot:
-            self._tune(self._menu_spot["freq_khz"])
+            self._tune(self._menu_spot["freq_khz"], self._menu_spot.get("mode"))
 
     def _menu_copy(self):
         if self._menu_spot:

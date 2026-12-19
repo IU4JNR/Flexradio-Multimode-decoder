@@ -245,18 +245,26 @@ class _RttyOne:
 
 
 class RttyDecoder:
-    """RTTY con baud fisso oppure autoselezione tra 45.45/50/75/100 baud."""
+    """RTTY con baud fisso oppure autoselezione tra 45.45/50/75/100 baud.
+
+    La polarita' (quale tono e' mark) e' automatica: ogni baud viene provato con i due versi e vince quello
+    che da' framing corretto (i trasmettitori in USB e in LSB invertono i due toni). Con reverse=True la
+    polarita' e' invece forzata invertita."""
 
     def __init__(self, fs, baud="auto", reverse=False):
         self.fs = fs
         self.reverse = reverse
         names = list(RTTY_BAUDS) if baud == "auto" else [baud if baud in RTTY_BAUDS else "45.45"]
-        self.dec = {nm: _RttyOne(fs, RTTY_BAUDS[nm], reverse) for nm in names}
+        pols = (True,) if reverse else (False, True)
+        self.dec = {(nm, r): _RttyOne(fs, RTTY_BAUDS[nm], r) for nm in names for r in pols}
         self.auto = baud == "auto"
-        self.locked = None if self.auto else names[0]
+        self.locked = None                      # baud scelto (nome)
+        self.pol = None                         # polarita' scelta (True = invertita)
+        if len(self.dec) == 1:                  # un solo candidato (baud fisso e polarita' forzata): nessuna scelta
+            (self.locked, self.pol), = self.dec
         self.stats = DigiStats("RTTY", RTTY_BAUDS[names[0]] if not self.auto else 0)
         self.index = 0
-        self.pending = {nm: "" for nm in names}
+        self.pending = {k: "" for k in self.dec}
         self.age = 0
 
     def baud_label(self):
@@ -266,44 +274,46 @@ class RttyDecoder:
         return "RTTY " + self.locked if self.locked else "RTTY"
 
     def is_locked(self):
-        return bool(self.locked) and (not self.auto or True)
+        return bool(self.locked)
 
     def feed(self, bb):
         txt = ""
-        for nm, d in self.dec.items():
+        for k, d in self.dec.items():
             t = d.feed(bb, self.index)
             if self.locked is None:
-                self.pending[nm] += t
-            elif nm == self.locked:
+                self.pending[k] += t
+            elif k == (self.locked, self.pol):
                 txt += t
         self.index += len(bb)
         if self.locked is None:
             self._try_lock()
-        d = self.dec[self.locked] if self.locked else max(self.dec.values(), key=lambda x: x.q)
+        d = self.dec[(self.locked, self.pol)] if self.locked else max(self.dec.values(), key=lambda x: x.q)
         self.stats.q = d.q
         self.stats.letters = d.chars
         if self.locked:
             self.stats.rate = RTTY_BAUDS[self.locked]
-        if self.locked and self.pending.get(self.locked):
-            txt = self.pending[self.locked] + txt          # testo accumulato prima della selezione
-            self.pending[self.locked] = ""
+            key = (self.locked, self.pol)
+            if self.pending.get(key):
+                txt = self.pending[key] + txt          # testo accumulato prima della selezione
+                self.pending[key] = ""
         return txt
 
     def _try_lock(self):
-        """Sceglie il baud: tra quelli con framing corretto vince quello con i fronti meglio allineati ai bit."""
-        good = {nm: d for nm, d in self.dec.items() if d.ok >= 24 and d.jn >= 20 and d.ok / max(1, d.ok + d.bad) >= 0.8}
+        """Sceglie baud e polarita': tra quelli con framing corretto vince chi ha i fronti meglio allineati ai bit."""
+        good = {k: d for k, d in self.dec.items()
+                if d.ok >= 24 and d.jn >= 20 and d.ok / max(1, d.ok + d.bad) >= 0.8}
         if not good:
             return
         order = sorted(good, key=lambda k: good[k].jit)
         best = order[0]
-        if len(order) > 1 and good[best].jit > 0.7 * good[order[1]].jit:
-            return                                    # ancora ambiguo (es. 45.45 contro 50)
-        self.locked = best
-        self.stats.rate = RTTY_BAUDS[best]
-        for nm in list(self.dec):
-            if nm != best:
-                del self.dec[nm]
-                self.pending.pop(nm, None)
+        if len(order) > 1 and good[best].jit > 0.7 * good[order[1]].jit and good[best].ok < 90:
+            return                                    # ancora ambiguo (es. 45.45 contro 50): si attende ancora un po'
+        self.locked, self.pol = best
+        self.stats.rate = RTTY_BAUDS[self.locked]
+        for k in list(self.dec):
+            if k != best:
+                del self.dec[k]
+                self.pending.pop(k, None)
 
 
 # ----------------------------------------------------------------------------------- PSK

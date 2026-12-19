@@ -52,9 +52,29 @@ def test_rtty_auto_selects_baud():
 
 
 def test_rtty_reverse():
-    x = rtty_iq(TEXT, 45.45, FS, 0.0, reverse=True)
-    assert "IU4JNR IU4JNR K" in norm(run(RttyDecoder(FS, "45.45", reverse=True), x))
-    assert "IU4JNR IU4JNR K" not in norm(run(RttyDecoder(FS, "45.45", reverse=False), x))
+    # polarita' automatica: mark alto (USB/LSB invertono i toni) o basso, stesso risultato
+    for rev in (False, True):
+        x = rtty_iq(TEXT, 45.45, FS, 0.0, reverse=rev)
+        for baud in ("45.45", "auto"):
+            assert "IU4JNR IU4JNR K" in norm(run(RttyDecoder(FS, baud), x)), (rev, baud)
+    # polarita' forzata invertita: decodifica solo il segnale invertito
+    assert "IU4JNR IU4JNR K" in norm(run(RttyDecoder(FS, "45.45", reverse=True), rtty_iq(TEXT, 45.45, FS, 0.0, reverse=True)))
+    assert "IU4JNR IU4JNR K" not in norm(run(RttyDecoder(FS, "45.45", reverse=True), rtty_iq(TEXT, 45.45, FS, 0.0)))
+
+
+def test_engine_rtty_reversed_polarity_7mhz():
+    """RTTY 45.45 con mark sul tono alto (come in LSB) a 7 MHz, dal flusso IQ a 192 kHz fino allo spot."""
+    import test_digital as T
+    orig = T.rtty_iq
+    T.rtty_iq = lambda t, b, fs, o, **k: orig(t, b, fs, o, reverse=True)
+    try:
+        cfg = _cfg(mode_rtty=True, mode_cw=True)
+        eng, spots = _engine_run([("rtty", -3000, 45.45, "CQ CQ DE IU4JNR IU4JNR K", 1.0)], cfg, secs=40, center=7_038_300)
+    finally:
+        T.rtty_iq = orig
+    got = {s["call"]: s for s in spots}
+    assert "IU4JNR" in got and got["IU4JNR"]["mode"] == "RTTY 45.45", spots
+    assert abs(got["IU4JNR"]["freq_khz"] - 7035.3) < 0.2, got["IU4JNR"]
 
 
 def test_psk_baseband():

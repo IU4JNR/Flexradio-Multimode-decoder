@@ -18,6 +18,19 @@ def _flex_mode(m):
     return m.replace(" ", "") if m else "CW"
 
 
+def slice_mode_for_spot(m):
+    """Modo dello slice SmartSDR adatto a uno spot (decodifichiamo dal flusso IQ, ma l'operatore vuole
+    ascoltare il segnale nel modo giusto)."""
+    m = (m or "").upper()
+    if m.startswith("CW") or m == "NDB":
+        return "CW"
+    if m.startswith("RTTY") or m.startswith("AMTOR") or m.startswith("SITOR") or m.startswith("NAVTEX"):
+        return "RTTY"
+    if m.startswith(("PSK", "PACTOR", "PKT", "PACKET", "HF PACKET", "FT", "JT", "WSPR")):
+        return "DIGU"
+    return None
+
+
 class Controller:
     def __init__(self, cfg, log, on_spot, dxcc=None, worked=None, master=None, on_remove=None):
         self.cfg, self.log, self.on_spot = cfg, log, on_spot
@@ -441,8 +454,9 @@ class Controller:
         else:
             self.log("Cambio banda: nessuno slice da spostare")
 
-    def tune(self, freq_khz):
-        """Sintonizza uno slice sulla frequenza (kHz), solo se dentro il bandplan."""
+    def tune(self, freq_khz, mode=None):
+        """Sintonizza uno slice sulla frequenza (kHz), solo se dentro il bandplan.
+        Con mode (modo di uno spot) imposta anche il modo dello slice."""
         from .bands import in_plan
         if not self.connected:
             return False
@@ -465,6 +479,10 @@ class Controller:
             # il cursore segue subito la nuova frequenza, senza aspettare lo status dalla radio (che per i comandi
             # inviati da questo programma puo' non arrivare)
             self.radio.slices.setdefault(idx, {})["RF_frequency"] = f"{freq_khz / 1000.0:.6f}"
+            fm = slice_mode_for_spot(mode)
+            if fm:
+                self._cmd(f"slice set {idx} mode={fm}")
+                self.radio.slices[idx]["mode"] = fm
             self._on_slice()
             try:
                 self.radio.send("sub slice all")        # chiede alla radio di rimandare lo stato degli slice
