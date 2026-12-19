@@ -377,6 +377,20 @@ def test_engine_splits_glued_cw():
     assert not any(len(w) > 12 for w in words), words
 
 
+def test_engine_rtty_fine_afc_and_window_pin():
+    """L'AFC fine misura i toni al decimo di Hz (anche fuori centro dei bin) e aprire la finestra di decodifica
+    su un canale RTTY non crea canali CW fantasma."""
+    for off in (-3000.0, -2987.0, -3023.0):
+        cfg = _cfg(mode_rtty=True, mode_cw=True)
+        eng, spots = _engine_run([("rtty", off, 45.45, "CQ CQ DE IU4JNR IU4JNR K", 1.0)], cfg, secs=30, center=7_038_300)
+        ch = [c for c in eng.channels.values() if c.mode != "CW"]
+        assert len(ch) == 1 and abs(ch[0].freq - (7_038_300 + off)) < 8.0, (off, [c.freq for c in ch])
+        assert "IU4JNR" in ch[0].raw, ch[0].raw[-60:]
+        assert eng.pin(ch[0].id) and ch[0].pinned
+        assert [c.mode for c in eng.channels.values()] == ["RTTY"], [c.mode for c in eng.channels.values()]
+        eng.unpin(ch[0].id)
+
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
 if __name__ == "__main__":
     for t in TESTS:

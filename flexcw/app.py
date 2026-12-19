@@ -342,6 +342,10 @@ class Controller:
         eng = self.engine
         return eng.add_manual(freq_hz) if eng else None
 
+    def pin_channel(self, cid):
+        eng = self.engine
+        return eng.pin(cid) if eng else None
+
     def unpin_channel(self, cid):
         eng = self.engine
         if eng:

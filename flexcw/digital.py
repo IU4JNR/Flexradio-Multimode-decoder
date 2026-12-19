@@ -130,6 +130,8 @@ class _RttyOne:
         self.L = max(4, int(round(self.Tb)))
         self.Ls = max(8, int(round(self.Tb / 2.5)))
         self.reverse = reverse
+        self.flo, self.fhi = -RTTY_SHIFT / 2, RTTY_SHIFT / 2     # frequenze dei due toni in banda base (Hz)
+        self.ph_m = self.ph_s = 0.0
         self.n = 0                              # indice globale del primo campione del buffer
         self.d_full = np.zeros(0)
         self.d_short = np.zeros(0)
@@ -155,11 +157,15 @@ class _RttyOne:
         if n == 0:
             return ""
         idx = t0_index + np.arange(n)
-        sign = -1.0 if self.reverse else 1.0
-        # mark = tono basso (convenzione LSB), space = tono alto; reverse inverte i ruoli
-        fm, fs_ = -sign * RTTY_SHIFT / 2, sign * RTTY_SHIFT / 2
-        mm = bb * np.exp(-2j * np.pi * fm * idx / self.fs).astype(np.complex64)
-        ss = bb * np.exp(-2j * np.pi * fs_ * idx / self.fs).astype(np.complex64)
+        # toni misurati dall'AFC fine (flo basso, fhi alto); reverse inverte i ruoli di mark e space
+        fm, fs_ = (self.fhi, self.flo) if self.reverse else (self.flo, self.fhi)
+        # oscillatori a fase continua: l'AFC puo' cambiare i toni senza salti di fase che spezzerebbero le medie
+        k = np.arange(1, n + 1)
+        phm = self.ph_m - 2 * np.pi * fm * k / self.fs
+        phs = self.ph_s - 2 * np.pi * fs_ * k / self.fs
+        self.ph_m, self.ph_s = float(phm[-1] % (2 * np.pi)), float(phs[-1] % (2 * np.pi))
+        mm = bb * np.exp(1j * phm).astype(np.complex64)
+        ss = bb * np.exp(1j * phs).astype(np.complex64)
         # medie mobili: una lunga (un bit) per la decisione, una corta per il fronte di partenza
         out = {}
         for key, L in (("f", self.L), ("s", self.Ls)):
@@ -266,6 +272,76 @@ class RttyDecoder:
         self.index = 0
         self.pending = {k: "" for k in self.dec}
         self.age = 0
+        # AFC fine: misura i due toni nella banda base (risoluzione ~1 Hz) e li insegue
+        self.flo, self.fhi = -RTTY_SHIFT / 2, RTTY_SHIFT / 2
+        self.tracking = False                   # True quando i due toni sono stati misurati almeno una volta
+        self.last_conf = -10 ** 9               # indice del campione dell'ultima misura sicura
+        self._buf = np.zeros(0, np.complex64)
+        self._psd = None
+        self._since = 0
+        self._win = np.hanning(2048).astype(np.float32)
+
+    # ------------------------------------------------------------------ AFC fine
+    def fine_offset(self):
+        """Scostamento (Hz) del centro dei due toni dal centro della banda base, se misurato di recente."""
+        if self.tracking and self.index - self.last_conf < 1.0 * self.fs:
+            return 0.5 * (self.flo + self.fhi)
+        return None
+
+    def fine_shift(self, df):
+        """Il DDC e' stato ritarato di df Hz: i toni misurati restano validi rispetto al nuovo centro e i campioni
+        gia' raccolti vengono riportati al nuovo centro (niente buco di misura)."""
+        if self.tracking:
+            self.flo -= df
+            self.fhi -= df
+            for d in self.dec.values():
+                d.flo, d.fhi = self.flo, self.fhi
+        n = len(self._buf)
+        if n:
+            self._buf = (self._buf * np.exp(-2j * np.pi * df * np.arange(n) / self.fs)).astype(np.complex64)
+        if self._psd is not None:
+            self._psd = np.roll(self._psd, -int(round(df / (self.fs / len(self._psd)))))
+
+    def _track(self, bb):
+        """Cerca lo scostamento d (Hz) che massimizza la potenza nei due toni d-85 e d+85 (filtro adattato,
+        senza la distorsione dei picchi singoli quando le due righe si sovrappongono)."""
+        self._buf = np.concatenate([self._buf, bb])[-2048:]
+        self._since += len(bb)
+        if len(self._buf) < 2048 or self._since < 512:
+            return
+        self._since = 0
+        p = np.abs(np.fft.fft(self._buf * self._win)) ** 2
+        self._psd = p if self._psd is None else 0.5 * self._psd + 0.5 * p
+        psd = np.convolve(np.concatenate([self._psd[-3:], self._psd, self._psd[:3]]), np.ones(5) / 5.0, mode="valid")
+        n = len(psd)
+        df = self.fs / n
+        half = RTTY_SHIFT / 2
+        c0 = 0.5 * (self.flo + self.fhi)
+        med = float(np.median(psd))
+        def search(span):
+            dd = np.arange(c0 - span, c0 + span + 0.5 * df, df)
+            sc = np.array([psd[int(round((d - half) / df)) % n] + psd[int(round((d + half) / df)) % n] for d in dd])
+            kk = int(np.argmax(sc))
+            return dd, sc, kk
+        ds, sc, k = search(36.0)                              # vicino al centro attuale
+        dw, scw, kw = search(160.0)                           # ricerca larga: salti di frequenza
+        if scw[kw] > 2.5 * sc[k] and scw[kw] >= 40.0 * med and abs(dw[kw] - ds[k]) > 30.0:
+            ds, sc, k = dw, scw, kw                           # il segnale vero e' altrove: l'energia vicina e' un'eco
+        if sc[k] < 24.0 * med:
+            return
+        d = ds[k]
+        if 0 < k < len(ds) - 1:
+            y0, y1, y2 = np.log(sc[k - 1:k + 2] + 1e-30)
+            den = y0 - 2 * y1 + y2
+            if den != 0:
+                d += float(np.clip(0.5 * (y0 - y2) / den, -0.5, 0.5)) * df
+        d = float(np.clip(d, -120.0, 120.0))
+        c = c0 + (0.6 if abs(d - c0) < 40.0 else 1.0) * (d - c0)
+        self.tracking = True
+        self.last_conf = self.index
+        self.flo, self.fhi = c - half, c + half
+        for dd in self.dec.values():
+            dd.flo, dd.fhi = self.flo, self.fhi
 
     def baud_label(self):
         return self.locked or "auto"
@@ -278,6 +354,7 @@ class RttyDecoder:
 
     def feed(self, bb):
         txt = ""
+        self._track(bb)
         for k, d in self.dec.items():
             t = d.feed(bb, self.index)
             if self.locked is None:
@@ -1010,6 +1087,15 @@ class FskMulti:
 
     def is_locked(self):
         return self.sel is not None and (self.sel != "RTTY" or self._ev("RTTY", self.sub["RTTY"]) > 0)
+
+    def fine_offset(self):
+        d = self.sub.get("RTTY")
+        return d.fine_offset() if d is not None else None
+
+    def fine_shift(self, df):
+        d = self.sub.get("RTTY")
+        if d is not None:
+            d.fine_shift(df)
 
     def feed(self, bb):
         out = ""

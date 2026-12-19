@@ -514,6 +514,7 @@ class DecoderWindow(tk.Toplevel):
         super().__init__(app)
         self.app = app
         self.chan_id, self.freq = ch["id"], ch["freq"]
+        self.mode0 = ch.get("mode", "CW")             # CW oppure digitale: nel riaggancio non si passa da un tipo all'altro
         self.alive = True
         self.text_all = ""
         self.last_n = ch["rawn"]
@@ -617,7 +618,9 @@ class DecoderWindow(tk.Toplevel):
                     ch = c
                     break
             if ch is None:                       # canale scaduto: si riaggancia a uno vicino (stessa stazione)
-                near = [c for c in snap["channels"] if abs(c["freq"] - self.freq) < 200.0]
+                cw = self.mode0 == "CW"
+                near = [c for c in snap["channels"] if abs(c["freq"] - self.freq) < 200.0
+                        and (c.get("mode", "CW") == "CW") == cw]
                 if near:
                     ch = min(near, key=lambda c: abs(c["freq"] - self.freq))
                     self.chan_id, self.last_n = ch["id"], ch["rawn"]
@@ -634,7 +637,7 @@ class DecoderWindow(tk.Toplevel):
             self.text_all += ch["raw"][-new:] if new <= len(ch["raw"]) else ch["raw"]
             self.last_n = ch["rawn"]
             self._render()
-        self.title(f"CW {ch['freq'] / 1000:.2f} kHz" + (f" · {ch['call']}" if ch["call"] else ""))
+        self.title(f"{ch.get('mode', 'CW')} {ch['freq'] / 1000:.2f} kHz" + (f" · {ch['call']}" if ch["call"] else ""))
         self.info.configure(text=f"{ch['freq'] / 1000:.2f} kHz · {ch.get('mode', 'CW')} · {ch['wpm']:.0f} {'WPM' if ch.get('mode', 'CW') == 'CW' else 'Bd'} · "
                                  f"{ch['snr']:.0f} dB · Q {ch['good'] * 100:.0f}%")
 
@@ -2108,8 +2111,8 @@ class App(tk.Tk):
                 return
             ch = dict(id=r[0], freq=r[1], rawn=0, raw="", mode="CW", call="", wpm=0.0, snr=0.0, good=0.0)
         else:
-            if hasattr(self.ctl, "add_manual_channel"):                    # il canale resta aperto finche' c'e' la finestra
-                self.ctl.add_manual_channel(ch["freq"])
+            if hasattr(self.ctl, "pin_channel"):                           # il canale resta aperto finche' c'e' la finestra
+                self.ctl.pin_channel(ch["id"])
         for w in self.decoders:
             if w.alive and w.chan_id == ch["id"]:
                 w.lift()

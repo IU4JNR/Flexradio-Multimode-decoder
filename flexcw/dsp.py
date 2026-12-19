@@ -8,7 +8,7 @@ from .lexicon import split_word
 from .digital import Ddc, RttyDecoder, PskMulti, FskMulti, plausible
 
 SPUR_S = 3.0              # portante CW sempre accesa per piu' di cosi' = segnale spurio
-AFC_GAIN = 0.6           # guadagno del filtro AFC per ogni stima (100 ms)
+AFC_GAIN = 0.35          # guadagno del filtro AFC per ogni stima valida (100 ms)
 FRAME_RATE = 200.0       # frame/s per l'inviluppo (5 ms)
 BLOCK_FRAMES = 20        # frame per blocco (100 ms)
 MAX_DIG = 16             # canali digitali (RTTY/PSK) contemporanei
@@ -56,6 +56,7 @@ class Channel:
         self.nch = 0             # caratteri plausibili decodificati
         self.since = t
         self.call_hits = {}      # nominativi decodificati su questo canale -> quante volte
+        self.dfreq = None        # frequenza del DDC (RTTY con AFC fine); la frequenza mostrata e' dfreq + scostamento misurato
         self.pinned = False      # canale aperto a mano (finestra di decodifica): non scade e non viene scartato
         self.on_since = None     # da quando la portante e' sempre accesa (spur senza manipolazione)
 
@@ -424,6 +425,15 @@ class SkimmerEngine:
             self.channels[ch.id] = ch
             return ch.id, ch.freq
 
+    def pin(self, cid):
+        """Tiene vivo un canale (di qualunque modo) finche' c'e' una finestra di decodifica aperta."""
+        with self.lock:
+            c = self.channels.get(cid)
+            if c is not None:
+                c.pinned = True
+                return c.id, c.freq
+        return None
+
     def unpin(self, cid):
         with self.lock:
             c = self.channels.get(cid)
@@ -442,8 +452,14 @@ class SkimmerEngine:
 
     def _afc_update(self, ch, a):
         """AFC: stima fine della frequenza (interpolazione parabolica) filtrata, cosi' il canale
-        segue la deriva senza saltare tra i bin quando il segnale e' a riposo."""
+        segue la deriva senza saltare tra i bin quando il segnale e' a riposo.
+        Con il tasto alzato (pausa fra i punti) lo spettro e' solo rumore: la stima viene ignorata."""
         b = ch.bin
+        nf = self.nf
+        if ch.afc is not None and nf is not None:
+            thr = 10 ** (self.cfg.detect_db / 10)
+            if a[b] < 0.5 * thr * nf[b]:
+                return
         y0, y1, y2 = np.log(a[b - 1:b + 2] + 1e-30)
         den = y0 - 2 * y1 + y2
         d = 0.0 if den == 0 else float(np.clip(0.5 * (y0 - y2) / den, -0.5, 0.5))
@@ -547,10 +563,14 @@ class SkimmerEngine:
         for c in dig:
             lo = c.bin
             hi = c.bin2 if c.bin2 is not None else c.bin
-            ok = any(abs(int(b) - lo) <= 1 for b in cand) or any(abs(int(b) - hi) <= 1 for b in cand)
+            tracked = (c.mode == "RTTY" and self.cfg.afc and getattr(c.dig, "fine_offset", lambda: None)() is not None)
+            tol = 3 if (c.mode == "RTTY" and self.cfg.afc) else 1          # RTTY con AFC: il segnale puo' aver saltato di qualche bin
+            ok = tracked or any(abs(int(b) - lo) <= tol for b in cand) or any(abs(int(b) - hi) <= tol for b in cand)
             if ok:
                 c.last_seen = t
-                if c.mode == "RTTY":
+                if tracked:
+                    self._rtty_fine(c)
+                elif c.mode == "RTTY":
                     if self.cfg.afc:                         # AFC: i due toni seguono la deriva
                         for key in ("bin", "bin2"):
                             bb = getattr(c, key)
@@ -558,11 +578,23 @@ class SkimmerEngine:
                             nb = bb + int(np.argmax(w)) - 1
                             if nb != bb and a[nb] > 1.1 * a[bb] and 3 <= nb < N - 3:
                                 setattr(c, key, nb)
-                        c.afc = 0.5 * (self._frac(a, c.bin) + self._frac(a, c.bin2))
+                        fl, fh = self._frac(a, c.bin), self._frac(a, c.bin2)
+                        pl, ph = float(a[c.bin]), float(a[c.bin2])
+                        sepb = getattr(c, "sepb", None) or (fh - fl)
+                        if pl > 5.0 * ph:                    # solo il tono basso (riposo): il centro e' mezza distanza sopra
+                            c.afc = fl + 0.5 * sepb
+                        elif ph > 5.0 * pl:
+                            c.afc = fh - 0.5 * sepb
+                        else:
+                            c.afc = 0.5 * (fl + fh)
+                            c.sepb = fh - fl
+                        self._rtty_fine(c)
+                    else:
+                        c.freq = self.center + (c.afc - N // 2) * self.df
                 else:
                     if self.cfg.afc:
                         self._afc_update(c, a)
-                c.freq = self.center + (c.afc - N // 2) * self.df
+                    c.freq = self.center + (c.afc - N // 2) * self.df
             for b in cand:
                 if lo - 2 <= b <= hi + 2:
                     used.add(int(b))
@@ -597,6 +629,7 @@ class SkimmerEngine:
                 ch.mode, ch.bin2 = "RTTY", pair
                 ch.afc = 0.5 * (f1 + f2)
                 ch.freq = self.center + (ch.afc - N // 2) * self.df
+                ch.dfreq = ch.freq
                 ch.ddc = Ddc(self.fs)
                 baud = "auto" if getattr(self.cfg, "mode_auto", False) else getattr(self.cfg, "rtty_baud", "auto")
                 rev = bool(getattr(self.cfg, "rtty_reverse", False))
@@ -624,6 +657,29 @@ class SkimmerEngine:
                 ch.dec = ch.dig.stats
                 self.channels[ch.id] = ch
 
+    def _rtty_fine(self, c):
+        """AFC fine dell'RTTY: il decoder misura i due toni in banda base (~1 Hz) e il DDC li segue; lo spettro
+        a 47 Hz per bin serve solo a trovare il segnale e a non perderlo. Quando i toni sono misurati la loro
+        frequenza comanda: i bin del canale vengono riallineati ad essa."""
+        N = self.N
+        fo = getattr(c.dig, "fine_offset", lambda: None)()
+        if fo is None:                                   # toni non ancora misurati: si usa la stima a bin
+            coarse = self.center + (c.afc - N // 2) * self.df
+            if c.dfreq is None or abs(coarse - c.dfreq) > 8.0:
+                getattr(c.dig, "fine_shift", lambda d: None)(coarse - (c.dfreq if c.dfreq is not None else coarse))
+                c.dfreq = coarse
+            c.freq = c.dfreq
+            return
+        if abs(fo) > 25.0:                               # ricentra il DDC sui toni
+            c.dig.fine_shift(fo)
+            c.dfreq += fo
+            fo = c.dig.fine_offset() or 0.0
+        c.freq = c.dfreq + fo
+        half = 0.5 * RTTY_SEP_HZ / self.df
+        mid = (c.freq - self.center) / self.df + N // 2   # bin frazionario del centro
+        c.afc = mid
+        c.bin, c.bin2 = int(round(mid - half)), int(round(mid + half))
+
     @staticmethod
     def ddc_rate(ddc):
         return ddc.fs2
@@ -631,7 +687,7 @@ class SkimmerEngine:
     def _check_dig(self, t):
         """Scarta i canali digitali che non producono testo plausibile (rumore, portanti, CW)."""
         for cid, c in list(self.channels.items()):
-            if c.mode == "CW":
+            if c.mode == "CW" or c.pinned:
                 continue
             age = t - c.since
             locked = getattr(c.dig, "is_locked", lambda: False)()
@@ -645,7 +701,7 @@ class SkimmerEngine:
     def _feed_dig(self, seg):
         for c in [c for c in self.channels.values() if c.mode != "CW"]:
             try:
-                bb = c.ddc.feed(seg, c.freq - self.center)
+                bb = c.ddc.feed(seg, (c.dfreq if c.dfreq is not None else c.freq) - self.center)
                 txt = c.dig.feed(bb)
             except Exception:
                 import traceback
