@@ -58,3 +58,20 @@ assert app._update_info and app._update_info["version"] == "99.0", app._update_i
 assert app.btn_update.winfo_ismapped() and "99.0" in app.btn_update.cget("text")
 app.destroy()
 print("ok update button")
+
+# registrazione volontaria: nessuna limitazione, solo un'email pronta
+from flexcw import registration
+import urllib.parse
+for lang in ("it", "en"):
+    i18n.read_install_lang = lambda l=lang: l
+    app = App("flex"); app.update()
+    assert app.btn_reg.winfo_ismapped()
+    from flexcw.gui import RegistrationDialog
+    d = RegistrationDialog(app); app.update()
+    d.call.set("IU4JNR"); d.name.set("Mario")
+    u = registration.mailto_url(lang, "IU4JNR", "Mario")
+    assert u.startswith("mailto:iu4jnr@gmail.com?") and "IU4JNR" in urllib.parse.unquote(u)
+    assert ("VOLONTARIA" if lang == "it" else "VOLUNTARY") in registration.texts(lang)["info"]
+    d.destroy()
+    app.destroy()
+print("ok registration")

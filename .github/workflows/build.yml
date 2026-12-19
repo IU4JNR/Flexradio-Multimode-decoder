@@ -32,21 +32,13 @@ jobs:
         env:
           PYTHONPATH: .
         run: |
-          foreach ($t in "test_dsp","test_digital","test_api","test_features","test_rbn","test_bands_wide","test_wide","test_afc","test_qrn","test_master_similar","test_spur","test_wspr","test_hfpacket","test_navtex","test_recenter","test_ndb","test_tci","test_update","test_license") {
+          foreach ($t in "test_dsp","test_digital","test_api","test_features","test_rbn","test_bands_wide","test_wide","test_afc","test_qrn","test_master_similar","test_spur","test_wspr","test_hfpacket","test_navtex","test_recenter","test_ndb","test_tci","test_update") {
             python -X utf8 -u "tests/$t.py"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
       - name: Build app with PyInstaller
         run: pyinstaller --noconfirm --windowed --name SDRMultimodeDecoder --icon assets/icon.ico --collect-submodules flexcw SDRMultimodeDecoder.py
-
-      - name: Build license generator (author only, not released)
-        run: pyinstaller --noconfirm --onefile --windowed --name SDRMMD_LicenseGenerator --paths . tools/license_generator.py
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SDRMMD-LicenseGenerator
-          path: dist/SDRMMD_LicenseGenerator.exe
 
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress

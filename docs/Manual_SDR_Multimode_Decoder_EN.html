@@ -47,14 +47,8 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 
 <div class="tip box"><b class="t">Free software · voluntary donation</b>
 <p>This software <b>is and will always remain free</b>. Donating is entirely <b>voluntary</b>: it is only a way to encourage further development. The <b>Buy me a coffee</b> button at the top right opens the author's PayPal page. Thank you and 73!</p></div>
-<div class="box warn"><b class="t">Free registration · what is needed for full functionality</b>
-<p>SDR Multimode Decoder is and remains <b>free</b>. For full functionality it requires a <b>free registration</b>, which lets the author know how widely the software is distributed and used. Those who do not donate have no limitation.</p>
-<ul>
-<li><b>How to register:</b> <b>Registration…</b> button (top right) → <b>Request the code by email</b> (the program prepares the message to iu4jnr@gmail.com with your hardware code; callsign and name are optional) → when you receive the <b>activation code</b>, paste it and press <b>Activate</b>.</li>
-<li><b>Without registration:</b> the program works for <b>30 minutes</b> at every start; after <b>20 minutes</b> a notice shows the remaining time (10 minutes); when it expires the program <b>stops</b> and must be restarted (or you register).</li>
-<li><b>The code is tied to the hardware:</b> if you change computer or main components (motherboard, processor) or reinstall Windows, a <b>new registration</b> is required.</li>
-<li><b>Privacy:</b> the author only receives what you send with the request (hardware code, an anonymous fingerprint, and optionally callsign and name); it is used only for statistics and you can ask for its deletion by writing to the same address.</li>
-</ul></div>
+<div class="box tip"><b class="t">Voluntary registration</b>
+<p>SDR Multimode Decoder is <b>free with no limitation</b>, registered or not. If you want to make yourself known to the author, the <b>Registration…</b> button (top right) prepares an email to iu4jnr@gmail.com with your callsign and name (both optional); it is only meant to know who uses the program. The author only receives what you write, and you can ask for its deletion by writing to the same address.</p></div>
 
 <div class="box note"><b class="t">How to read this manual</b>
 <p>Five kinds of boxes guide you: <b style="color:#1257c4">blue = note</b>, <b style="color:#16793b">green = tip</b>,
@@ -278,7 +272,7 @@ footer{margin-top:34px;padding-top:12px;border-top:1px solid var(--line);color:v
 <h2 id="s14">14. Version history</h2>
 <table>
 <tr><th>Version</th><th>What's new</th></tr>
-<tr><td><b>1.0</b></td><td>First non-beta version, with the new name <b>SDR Multimode Decoder</b>. Free registration (hardware code + activation code sent by the author): without a code the program works for 30 minutes at every start (notice after 20), then stops; the code is tied to the hardware. Disclaimer at startup in the installation language. Includes all the features of the previous beta versions (RTTY with automatic shift, PSK31/63, AFC, TCI/AetherSDR, connection choice popup, update from GitHub).</td></tr>
+<tr><td><b>1.0</b></td><td>First non-beta version, with the new name <b>SDR Multimode Decoder</b>. <b>Voluntary</b> registration (Registration… button: ready-made email to the author); no limitation. Includes all the features of the previous beta versions (RTTY with automatic shift, PSK31/63, AFC, TCI/AetherSDR, connection choice popup, update from GitHub).</td></tr>
 <tr><td><b>1.10 beta</b></td><td>Startup popup (in the installation language) to choose the connection: SmartSDR, AetherSDR or TCI. New TCI connection (WebSocket, IQ, tuning with mode change, spots) verified only with a simulated server. Manuals and help in Italian and English included in the installer package. Automatic check for new GitHub releases with an Update button (uninstalls the previous version and installs the new one).</td></tr>
 <tr><td><b>1.09 beta</b></td><td>RTTY: shift chosen automatically (170, 425, 450 and 850 Hz; tried during the first seconds and then fixed), so weather stations on 450 Hz such as DDK9 (10100.8 kHz, 50 baud) work too. 30 m digital plan widened to 10100–10150 kHz; with GEN HF only the whole 0–30 MHz range applies, no digital band plan. PSK31/PSK63 recognised also where CW and digital overlap (the signal used to be taken for CW). AFC: RTTY with fine measurement of the two tones (about ±5 Hz, re-lock after a 90 Hz jump in about 1 s), CW ignores the key-up gaps. Decoder window: no more phantom CW channel on RTTY/PSK signals and the title shows the real mode.</td></tr>
 <tr><td><b>1.08 beta</b></td><td>RTTY: automatic polarity (mark on the high or low tone); before, only mark-low signals were decoded; faster baud choice in ambiguous cases (45.45 / 50). Clicking a spot in Spot DX, on the panadapter or in the menu now also sets the slice mode (CW, RTTY, DIGU for PSK/PACTOR/packet), not only the frequency. Decoding uses the DAX IQ stream and does not depend on the mode selected on the slice.</td></tr>

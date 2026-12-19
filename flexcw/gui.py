@@ -510,71 +510,44 @@ def highlight_calls(text):
 CLIENTS = {"smartsdr": "SmartSDR", "aethersdr": "AetherSDR", "tci": "TCI"}
 
 
-class LicenseDialog(tk.Toplevel):
-    """Disclaimer e registrazione (codice hardware, richiesta via email, inserimento del codice di attivazione)."""
+class RegistrationDialog(tk.Toplevel):
+    """Registrazione volontaria: prepara un'email all'autore con nominativo e nome (facoltativi)."""
 
-    def __init__(self, app, startup=False):
+    def __init__(self, app):
         super().__init__(app)
-        from . import license as lic
-        self.lic, self.app = lic, app
-        self.t = lic.texts(app.cfg.ui_lang)
-        t = self.t
+        from . import registration as reg
+        self.reg, self.app = reg, app
+        self.t = t = reg.texts(app.cfg.ui_lang)
         self.title(t["title"])
         self.configure(bg=BG)
         self.transient(app)
         self.resizable(False, False)
         fr = ttk.Frame(self, padding=16)
         fr.pack(fill="both", expand=True)
-        ttk.Label(fr, text=t["disclaimer"], wraplength=560, justify="left").pack(anchor="w")
-        row = ttk.Frame(fr)
-        row.pack(fill="x", pady=(12, 2))
-        ttk.Label(row, text=t["hw"] + ":").pack(side="left")
-        self.hw = tk.StringVar(value=lic.hardware_id())
-        ttk.Entry(row, textvariable=self.hw, state="readonly", width=24, font=("Consolas", 11)).pack(side="left", padx=6)
-        ttk.Button(row, text=t["copy"], command=lambda: self._clip(self.hw.get())).pack(side="left")
+        ttk.Label(fr, text=t["info"], wraplength=520, justify="left").pack(anchor="w")
         g = ttk.Frame(fr)
-        g.pack(fill="x", pady=4)
-        self.call, self.name = tk.StringVar(), tk.StringVar()
+        g.pack(fill="x", pady=(12, 4))
+        self.call, self.name = tk.StringVar(value=app.cfg.my_call if app.cfg.my_call != "N0CALL" else ""), tk.StringVar()
         ttk.Label(g, text=t["call"]).grid(row=0, column=0, sticky="w")
-        ttk.Entry(g, textvariable=self.call, width=16).grid(row=0, column=1, padx=6)
+        ttk.Entry(g, textvariable=self.call, width=14).grid(row=0, column=1, padx=6)
         ttk.Label(g, text=t["name"]).grid(row=0, column=2, sticky="w", padx=(12, 0))
-        ttk.Entry(g, textvariable=self.name, width=22).grid(row=0, column=3, padx=6)
-        rb = ttk.Frame(fr)
-        rb.pack(fill="x", pady=4)
-        ttk.Button(rb, text=t["request"], command=self._mail).pack(side="left")
-        ttk.Button(rb, text=t["copyreq"], command=lambda: self._clip(lic.request_text(app.cfg.ui_lang, self.call.get(), self.name.get()))).pack(side="left", padx=6)
-        ttk.Label(fr, text=t["code"] + ":").pack(anchor="w", pady=(10, 2))
-        self.code = tk.Text(fr, height=4, width=70, wrap="char", font=("Consolas", 10))
-        self.code.pack(fill="x")
-        ab = ttk.Frame(fr)
-        ab.pack(fill="x", pady=8)
-        ttk.Button(ab, text=t["activate"], style="Accent.TButton", command=self._activate).pack(side="left")
-        self.msg = ttk.Label(ab, text="", style="Muted.TLabel", wraplength=420, justify="left")
-        self.msg.pack(side="left", padx=10)
-        ttk.Button(fr, text=t["later"] if startup else t["close"], command=self.destroy).pack(anchor="e")
+        ttk.Entry(g, textvariable=self.name, width=20).grid(row=0, column=3, padx=6)
+        b = ttk.Frame(fr)
+        b.pack(fill="x", pady=8)
+        ttk.Button(b, text=t["send"], style="Accent.TButton", command=self._mail).pack(side="left")
+        ttk.Button(b, text=t["copy"], command=self._copy).pack(side="left", padx=6)
+        ttk.Button(fr, text=t["close"], command=self.destroy).pack(anchor="e")
         self.update_idletasks()
         x = app.winfo_rootx() + max(0, (app.winfo_width() - self.winfo_reqwidth()) // 2)
         self.geometry(f"+{max(0, x)}+{app.winfo_rooty() + 40}")
-        try:
-            self.grab_set()
-        except tk.TclError:
-            pass
-
-    def _clip(self, text):
-        self.clipboard_clear()
-        self.clipboard_append(text)
 
     def _mail(self):
         import webbrowser
-        webbrowser.open(self.lic.mailto_url(self.app.cfg.ui_lang, self.call.get(), self.name.get()))
+        webbrowser.open(self.reg.mailto_url(self.app.cfg.ui_lang, self.call.get(), self.name.get()))
 
-    def _activate(self):
-        if self.app.lic.activate(self.code.get("1.0", "end")):
-            self.msg.configure(text=self.t["ok"])
-            self.app._lic_refresh()
-            self.after(1500, self.destroy)
-        else:
-            self.msg.configure(text=self.t["bad"])
+    def _copy(self):
+        self.clipboard_clear()
+        self.clipboard_append(self.reg.message_text(self.app.cfg.ui_lang, self.call.get(), self.name.get()))
 
 
 class ClientChoiceDialog(tk.Toplevel):
@@ -1172,9 +1145,6 @@ class App(tk.Tk):
         elif not self.cfg.ui_lang:
             self.cfg.ui_lang = self.cfg.help_lang or "it"
         i18n.install(self.cfg.ui_lang)
-        from . import license as _license
-        self.lic = _license.LicenseState()
-        self._blocked = False
         import re
         if re.fullmatch(r"\d+x\d+[+-]\d+[+-]\d+", self.cfg.win_geometry or ""):
             self.geometry(self.cfg.win_geometry)
@@ -1205,24 +1175,18 @@ class App(tk.Tk):
         self.after(200, self._restore_sashes)
         self.view.show_message("Non connesso: premi Connetti")
         self._log(f"Paesi: {self.dxcc.source} ({self.dxcc.count} entità)")
-        self._lic_refresh()
         if self.cfg.check_updates and not os.environ.get("FMD_NO_UPDATE_CHECK"):
             self.after(2500, self._check_update_async)
         if self.cfg.ask_client and not os.environ.get("FMD_NO_STARTUP_DIALOG"):
-            self.after(400, self._startup_dialogs)
+            self.after(400, lambda: ClientChoiceDialog(self))
         self._update_band_buttons()
 
     # ------------------------------------------------------------------ UI
     def _build(self):
-        from . import license as _lic
-        self.lic_banner = tk.Frame(self, bg="#e69d00")
-        self.lic_text = tk.Label(self.lic_banner, text="", bg="#e69d00", fg="#111111", font=FONT_B, anchor="w")
-        self.lic_text.pack(side="left", padx=10, pady=4)
-        ttk.Button(self.lic_banner, text=_lic.texts(self.cfg.ui_lang)["banner_btn"], command=self._open_registration).pack(side="right", padx=8, pady=2)
         top = ttk.Frame(self, padding=(10, 8, 10, 2))
         top.pack(fill="x")
-        self._top_frame = top
-        self.btn_reg = ttk.Button(top, text="Registrazione…", command=self._open_registration)
+        from . import registration as _reg
+        self.btn_reg = ttk.Button(top, text=_reg.texts(self.cfg.ui_lang)["btn"], command=self._open_registration)
         ttk.Label(top, text="Radio").pack(side="left")
         self.proto_v = tk.StringVar(value=CLIENTS[self.cfg.client])
         self.proto_cb = ttk.Combobox(top, textvariable=self.proto_v, width=11, state="readonly",
@@ -1254,6 +1218,7 @@ class App(tk.Tk):
         ttk.Button(top, text="Buy me a coffee", image=self._pp_img, compound="left",
                    command=self._donate).pack(side="right", padx=(0, 6))
         ttk.Button(top, text="Aiuto", command=self._help).pack(side="right", padx=6)
+        self.btn_reg.pack(side="right")
         self.btn_update = ttk.Button(top, text="Aggiorna", style="Accent.TButton", command=self._do_update)   # visibile solo con una release piu' recente
         self._update_info = None
         ttk.Button(top, text="IT" if self.cfg.ui_lang == "en" else "EN", width=3, command=self._toggle_lang).pack(side="right")
@@ -1688,52 +1653,8 @@ class App(tk.Tk):
         self.log.configure(state="disabled")
 
     # ------------------------------------------------------------- aggiornamenti
-    def _startup_dialogs(self):
-        if self.lic.needs_code:
-            d = LicenseDialog(self, startup=True)
-            self.wait_window(d)
-        if self.cfg.ask_client:
-            ClientChoiceDialog(self)
-
-    def _lic_refresh(self):
-        """Mostra/nasconde pulsante e banner di registrazione secondo lo stato."""
-        t = self.lic_t = __import__("flexcw.license", fromlist=["x"]).texts(self.cfg.ui_lang)
-        if self.lic.licensed:
-            self.btn_reg.pack_forget()
-            self.lic_banner.pack_forget()
-            self._blocked = False
-        else:
-            self.btn_reg.configure(text=t["btn"])
-            if not self.btn_reg.winfo_ismapped():
-                self.btn_reg.pack(side="right", padx=6)
-
-    def _lic_tick(self):
-        if self.lic.licensed:
-            return
-        ph = self.lic.phase()
-        t = self.lic_t
-        if ph == "banner":
-            r = int(self.lic.remaining())
-            self.lic_text.configure(text=t["banner"].format(m=r // 60, s=r % 60))
-            if not self.lic_banner.winfo_ismapped():
-                self.lic_banner.pack(side="top", fill="x", before=self._top_frame)
-        elif ph == "expired" and not self._blocked:
-            self._blocked = True
-            self.lic_text.configure(text=t["expired"].split("\n")[0])
-            if not self.lic_banner.winfo_ismapped():
-                self.lic_banner.pack(side="top", fill="x", before=self._top_frame)
-            try:
-                if self.ctl.connected:
-                    self.ctl.disconnect()
-                self.view.show_message(t["expired_title"])
-                self._set_status()
-            except Exception:
-                pass
-            if not os.environ.get("FMD_NO_STARTUP_DIALOG"):
-                messagebox.showwarning(t["expired_title"], t["expired"], parent=self)
-
     def _open_registration(self):
-        LicenseDialog(self)
+        RegistrationDialog(self)
 
     def _L(self, it, en):
         return en if self.cfg.ui_lang == "en" else it
@@ -2080,9 +2001,6 @@ class App(tk.Tk):
 
     def _toggle(self):
         if self._busy:
-            return
-        if self._blocked and not self.lic.licensed:
-            self._open_registration()
             return
         if self.ctl.connected:
             self.ctl.disconnect()
@@ -2543,7 +2461,6 @@ class App(tk.Tk):
 
     def _tick_body(self):
         self._tick_n += 1
-        self._lic_tick()
         try:
             while True:
                 kind, val = self.q.get_nowait()
